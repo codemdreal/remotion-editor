@@ -1,0 +1,403 @@
+{
+  "audioTracks" : [
+
+  ],
+  "composition" : {
+    "brandName" : "RankPulse",
+    "ctaText" : "Book Free Audit",
+    "darkBgColor" : "#041C0D",
+    "fps" : 60,
+    "headlineTag" : "Claim Your Free Audit",
+    "height" : 1280,
+    "id" : "SeoServicePromo",
+    "lightBgColor" : "#F9FBF7",
+    "primaryColor" : "#8CE62E",
+    "websiteUrl" : "www.rankpulse.io",
+    "width" : 720
+  },
+  "projectName" : "SEO Service Promo",
+  "scenes" : [
+    {
+      "durationFrames" : 270,
+      "id" : "11111111-1111-1111-1111-111111111101",
+      "offsets" : {
+        "rolePill" : {
+          "x" : -2,
+          "y" : 0
+        }
+      },
+      "params" : {
+        "prefix" : "Are You a",
+        "roles" : [
+          "SaaS Founder",
+          "E-Commerce",
+          "Local Brand"
+        ],
+        "searchQuery" : "best seo agency near me",
+        "suffix" : "who is..."
+      },
+      "theme" : "light",
+      "title" : "Hook (Cycling Roles)",
+      "transitionIn" : {
+        "durationFrames" : 0,
+        "type" : "none"
+      },
+      "type" : "hook_cycling"
+    },
+    {
+      "durationFrames" : 303,
+      "id" : "11111111-1111-1111-1111-111111111102",
+      "offsets" : {
+        "headline" : {
+          "x" : 0,
+          "y" : 0
+        }
+      },
+      "params" : {
+        "highlight" : "Google Rankings",
+        "line1" : "Still Guessing",
+        "line3" : "through..."
+      },
+      "theme" : "dark",
+      "title" : "Pain (Floating Files)",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "wipe-right"
+      },
+      "type" : "pain_files"
+    },
+    {
+      "durationFrames" : 285,
+      "id" : "11111111-1111-1111-1111-111111111103",
+      "params" : {
+        "msg1Sender" : "Founder \/ Team",
+        "msg1Text" : "Why did our organic traffic drop 38%?",
+        "msg2Sender" : "Sales Lead",
+        "msg2Text" : "Competitors are ranking #1 for our top keywords!",
+        "msg3Sender" : "Marketing",
+        "msg3Text" : "Zero qualified inbound leads this week..."
+      },
+      "theme" : "dark",
+      "title" : "Pain (Chat Bubbles)",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "slide-bottom"
+      },
+      "type" : "pain_messages"
+    },
+    {
+      "durationFrames" : 330,
+      "id" : "11111111-1111-1111-1111-111111111104",
+      "params" : {
+        "prefix" : "Wasting budget on",
+        "questionHighlight" : "Organic Leads?",
+        "questionLine1" : "Where are my",
+        "words" : [
+          "Paid Ads",
+          "Broken Links",
+          "Dead Content"
+        ]
+      },
+      "theme" : "dark",
+      "title" : "Hourglass & Budget Waste",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "hourglass_waste"
+    },
+    {
+      "durationFrames" : 306,
+      "id" : "11111111-1111-1111-1111-111111111105",
+      "params" : {
+        "badge" : "AI-Powered",
+        "callout" : "Done-For-You SEO Growth Engine"
+      },
+      "theme" : "light",
+      "title" : "Brand & Dashboard Reveal",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "wipe-left"
+      },
+      "type" : "brand_reveal"
+    },
+    {
+      "durationFrames" : 372,
+      "id" : "11111111-1111-1111-1111-111111111106",
+      "params" : {
+        "centerTitle" : "Built For",
+        "nodes" : [
+          "SaaS Teams",
+          "E-Commerce",
+          "Local Brands",
+          "B2B Agencies"
+        ]
+      },
+      "theme" : "dark",
+      "title" : "Built For Orbit",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "orbit_audience"
+    },
+    {
+      "durationFrames" : 630,
+      "id" : "11111111-1111-1111-1111-111111111107",
+      "params" : {
+        "card1Metric" : "#1 Position",
+        "card1Title" : "Rank #1 on Google",
+        "card2Metric" : "99 \/ 100",
+        "card2Title" : "Technical SEO",
+        "card3Metric" : "42.5K \/ mo",
+        "card3Title" : "Buyer Keywords",
+        "card4Metric" : "DR 74+",
+        "card4Title" : "Authority Links"
+      },
+      "theme" : "dark",
+      "title" : "3D Feature Carousel",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "slide-right"
+      },
+      "type" : "feature_cards_3d"
+    },
+    {
+      "durationFrames" : 222,
+      "id" : "11111111-1111-1111-1111-111111111108",
+      "params" : {
+        "bottomHeadline" : "SEO Growth System",
+        "topLabel" : "All in one proven"
+      },
+      "theme" : "light",
+      "title" : "Workspace Light\/Dark Flip",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "workspace_flip"
+    },
+    {
+      "durationFrames" : 465,
+      "id" : "11111111-1111-1111-1111-111111111109",
+      "offsets" : {
+        "centerOffer" : {
+          "x" : 0,
+          "y" : 0
+        }
+      },
+      "params" : {
+        "intro" : "The Best Part?",
+        "offerBadge" : "100% FREE",
+        "offerSub" : "SEO Growth Audit",
+        "outroHighlight" : "Contract Lock-In",
+        "outroTop" : "Zero Long-Term"
+      },
+      "theme" : "light",
+      "title" : "Free Offer Highlight",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "slide-bottom"
+      },
+      "type" : "offer_highlight"
+    },
+    {
+      "durationFrames" : 591,
+      "id" : "11111111-1111-1111-1111-111111111110",
+      "params" : {
+        "finePrint" : "Custom SEO roadmap delivered in 48 hours. No obligation.",
+        "pricingBadge" : "Transparent Pricing",
+        "roiHighlight" : "3x Organic ROI",
+        "roiTop" : "Compounding"
+      },
+      "theme" : "dark",
+      "title" : "Pricing & End Card CTA",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "pricing_cta"
+    },
+    {
+      "durationFrames" : 303,
+      "id" : "CAE6CDC8-A817-443A-B0F2-27753EA39765",
+      "params" : {
+        "highlight" : "Google Rankings",
+        "line1" : "Still Guessing",
+        "line3" : "through..."
+      },
+      "theme" : "dark",
+      "title" : "Pain (Floating Files)",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "pain_files"
+    },
+    {
+      "durationFrames" : 285,
+      "id" : "60F7B0FF-7C82-4729-965B-9C4E33BE4CFF",
+      "params" : {
+        "msg1Sender" : "Founder \/ Team",
+        "msg1Text" : "Why did our organic traffic drop 38%?",
+        "msg2Sender" : "Sales Lead",
+        "msg2Text" : "Competitors are ranking #1 for our top keywords!",
+        "msg3Sender" : "Marketing",
+        "msg3Text" : "Zero qualified inbound leads this week..."
+      },
+      "theme" : "dark",
+      "title" : "Pain (Chat Bubbles)",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "pain_messages"
+    },
+    {
+      "durationFrames" : 330,
+      "id" : "F7B0104C-BC59-42C4-8CE1-F1900614042F",
+      "params" : {
+        "prefix" : "Wasting budget on",
+        "questionHighlight" : "Organic Leads?",
+        "questionLine1" : "Where are my",
+        "words" : [
+          "Paid Ads",
+          "Broken Links",
+          "Dead Content"
+        ]
+      },
+      "theme" : "dark",
+      "title" : "Hourglass & Budget Waste",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "hourglass_waste"
+    },
+    {
+      "durationFrames" : 372,
+      "id" : "2F5DFBB4-C5C1-489F-9B39-C6C692EC612D",
+      "params" : {
+        "centerTitle" : "Built For",
+        "nodes" : [
+          "SaaS Teams",
+          "E-Commerce",
+          "Local Brands",
+          "B2B Agencies"
+        ]
+      },
+      "theme" : "dark",
+      "title" : "Built For Orbit",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "orbit_audience"
+    },
+    {
+      "durationFrames" : 306,
+      "id" : "D675A36E-8AF7-4480-8574-0DAC09200222",
+      "params" : {
+        "badge" : "AI-Powered",
+        "callout" : "Done-For-You SEO Growth Engine"
+      },
+      "theme" : "light",
+      "title" : "Brand & Dashboard Reveal",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "brand_reveal"
+    },
+    {
+      "durationFrames" : 630,
+      "id" : "DF593837-8E31-4F4E-B5BC-DBC26EE6617F",
+      "params" : {
+        "card1Metric" : "#1 Position",
+        "card1Title" : "Rank #1 on Google",
+        "card2Metric" : "99 \/ 100",
+        "card2Title" : "Technical SEO",
+        "card3Metric" : "42.5K \/ mo",
+        "card3Title" : "Buyer Keywords",
+        "card4Metric" : "DR 74+",
+        "card4Title" : "Authority Links"
+      },
+      "theme" : "dark",
+      "title" : "3D Feature Carousel",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "feature_cards_3d"
+    },
+    {
+      "durationFrames" : 465,
+      "id" : "404EB80B-23D1-4FC0-A026-1C934733ED32",
+      "params" : {
+        "intro" : "The Best Part?",
+        "offerBadge" : "100% FREE",
+        "offerSub" : "SEO Growth Audit",
+        "outroHighlight" : "Contract Lock-In",
+        "outroTop" : "Zero Long-Term"
+      },
+      "theme" : "light",
+      "title" : "Free Offer Highlight",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "offer_highlight"
+    },
+    {
+      "durationFrames" : 465,
+      "id" : "B30F61EA-F615-4D6B-A2EC-03A5409180EE",
+      "params" : {
+        "intro" : "The Best Part?",
+        "offerBadge" : "100% FREE",
+        "offerSub" : "SEO Growth Audit",
+        "outroHighlight" : "Contract Lock-In",
+        "outroTop" : "Zero Long-Term"
+      },
+      "theme" : "light",
+      "title" : "Free Offer Highlight",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "offer_highlight"
+    },
+    {
+      "durationFrames" : 591,
+      "id" : "9790F8CD-D605-4192-B9DE-58DDCB3DDC6B",
+      "params" : {
+        "finePrint" : "Custom SEO roadmap delivered in 48 hours. No obligation.",
+        "pricingBadge" : "Transparent Pricing",
+        "roiHighlight" : "3x Organic ROI",
+        "roiTop" : "Compounding"
+      },
+      "theme" : "dark",
+      "title" : "Pricing & End Card CTA",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "pricing_cta"
+    },
+    {
+      "durationFrames" : 222,
+      "id" : "18B3DD6C-B736-4EA4-958E-59D8B4FC6004",
+      "params" : {
+        "bottomHeadline" : "SEO Growth System",
+        "topLabel" : "All in one proven"
+      },
+      "theme" : "light",
+      "title" : "Workspace Light\/Dark Flip",
+      "transitionIn" : {
+        "durationFrames" : 18,
+        "type" : "fade"
+      },
+      "type" : "workspace_flip"
+    }
+  ],
+  "version" : 1
+}

@@ -1,0 +1,26 @@
+{
+  "name": "seo-service-video",
+  "version": "1.0.0",
+  "description": "High-converting vertical SaaS/Agency SEO service promo video built with Remotion",
+  "scripts": {
+    "dev": "remotion studio",
+    "build": "remotion bundle",
+    "render": "remotion render SeoServicePromo \"../output/seo-service-promo.mp4\""
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "@remotion/google-fonts": "^4.0.0",
+    "@remotion/media": "4.0.548",
+    "@remotion/player": "4.0.548",
+    "@remotion/transitions": "^4.0.0",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.2"
+  }
+}

@@ -1,0 +1,732 @@
+import Foundation
+import SwiftUI
+import SharedCore
+import AppKit
+
+public enum CanvasToolMode: String, CaseIterable {
+    case drag = "Move"
+    case select = "Select Area"
+}
+
+public struct RecentProjectItem: Codable, Equatable, Identifiable {
+    public var id: String { path }
+    public let name: String
+    public let path: String
+    public let resolution: String
+}
+
+@MainActor
+public final class EditorViewModel: ObservableObject {
+    @Published public var project: RemotionProject = RemotionProject()
+    @Published public var projectRootDirectory: URL?
+    @Published public var projectDirectory: URL?
+    @Published public var outputsDirectory: URL?
+    @Published public var sampleDirectory: URL?
+    @Published public var sampleFiles: [URL] = []
+    @Published public var webReloadTick: Int = 0
+    @Published public var currentFrame: Int = 0
+    @Published public var isPlaying: Bool = false
+    @Published public var selectedSceneId: String?
+    @Published public var selectedAudioId: String?
+    @Published public var timelineZoom: Double = 1.0 // 1.0 = 40px per second
+    @Published public var audioWaveforms: [String: [Float]] = [:]
+    @Published public var renderProgress: RenderProgress = RenderProgress()
+    @Published public var showRenderSheet: Bool = false
+    @Published public var showNewProjectSheet: Bool = false
+    @Published public var recentProjects: [RecentProjectItem] = []
+    @Published public var availableTemplates: [CustomTemplateInfo] = []
+    @Published public var statusMessage: String = "Ready"
+    @Published public var projectRevision: Int = 0
+    @Published public var canvasToolMode: CanvasToolMode = .drag
+    @Published public var activeSelection: CanvasAreaSelection?
+    @Published public var clearSelectionTick: Int = 0
+
+    private let store = ProjectStore()
+    private let analyzer = AudioAnalyzer()
+    private let renderManager = RenderManager()
+    private var ipcServer: IPCServer?
+    private var diskWatchTimer: Timer?
+    private var lastManifestModDate: Date?
+    private var lastProjectDataModDate: Date?
+    private var lastPlayerJSModDate: Date?
+    private static let recentsKey = "recentRemotionProjects"
+
+    public static let templatesRootURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates")
+    public static let defaultTemplateURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates/SaasPromoTemplate")
+    public static let blankTemplateURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates/BlankVideoTemplate")
+
+    public init() {
+        selectedSceneId = project.scenes.first?.id
+        startIPC()
+        loadRecentProjects()
+        refreshTemplates()
+        startDiskWatcher()
+    }
+
+    public func refreshRecentProjects() {
+        loadRecentProjects()
+    }
+
+    public func refreshTemplates() {
+        availableTemplates = store.listTemplates(templatesRoot: Self.templatesRootURL)
+    }
+
+    public func saveCurrentProjectAsTemplate(name: String) {
+        guard let dir = projectDirectory else { return }
+        do {
+            let dest = try store.saveAsTemplate(from: dir, templatesRoot: Self.templatesRootURL, templateName: name)
+            refreshTemplates()
+            statusMessage = "Saved template: \(dest.lastPathComponent)"
+        } catch {
+            statusMessage = "Failed to save template: \(error.localizedDescription)"
+        }
+    }
+
+    private func startDiskWatcher() {
+        diskWatchTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.checkExternalDiskChanges()
+            }
+        }
+    }
+
+    private func updateTrackedDiskTimestamps(codesURL: URL) {
+        let fm = FileManager.default
+        let manifest = codesURL.appendingPathComponent(ProjectStore.manifestFilename)
+        let projectData = codesURL.appendingPathComponent("src/projectData.json")
+        let playerJS = codesURL.appendingPathComponent("public/player.js")
+        lastManifestModDate = (try? fm.attributesOfItem(atPath: manifest.path)[.modificationDate]) as? Date
+        lastProjectDataModDate = (try? fm.attributesOfItem(atPath: projectData.path)[.modificationDate]) as? Date
+        lastPlayerJSModDate = (try? fm.attributesOfItem(atPath: playerJS.path)[.modificationDate]) as? Date
+    }
+
+    private func checkExternalDiskChanges() {
+        guard let codesURL = projectDirectory else { return }
+        let fm = FileManager.default
+        let manifest = codesURL.appendingPathComponent(ProjectStore.manifestFilename)
+        let projectData = codesURL.appendingPathComponent("src/projectData.json")
+        let playerJS = codesURL.appendingPathComponent("public/player.js")
+
+        let currentManifestDate = (try? fm.attributesOfItem(atPath: manifest.path)[.modificationDate]) as? Date
+        let currentProjectDataDate = (try? fm.attributesOfItem(atPath: projectData.path)[.modificationDate]) as? Date
+        let currentPlayerDate = (try? fm.attributesOfItem(atPath: playerJS.path)[.modificationDate]) as? Date
+
+        var shouldReloadProject = false
+        if let cur = currentManifestDate, cur != lastManifestModDate {
+            shouldReloadProject = true
+        } else if let curPD = currentProjectDataDate, curPD != lastProjectDataModDate,
+                  let mDate = currentManifestDate, curPD > mDate.addingTimeInterval(1.0) {
+            shouldReloadProject = true
+        }
+
+        let rebuilt = store.rebuildPlayerBundleIfNeeded(codesURL: codesURL, force: false)
+        let playerChanged = rebuilt || (currentPlayerDate != nil && currentPlayerDate != lastPlayerJSModDate)
+
+        if shouldReloadProject, let reloaded = try? store.load(from: codesURL) {
+            self.project = reloaded
+            if selectedSceneId == nil || !reloaded.scenes.contains(where: { $0.id == selectedSceneId }) {
+                self.selectedSceneId = reloaded.scenes.first?.id
+            }
+            self.projectRevision += 1
+            self.statusMessage = "Reloaded \(reloaded.scenes.count) scenes from disk"
+            analyzeAllAudioTracks()
+        }
+
+        if playerChanged {
+            self.webReloadTick += 1
+            self.projectRevision += 1
+            self.statusMessage = "Preview synced with updated code"
+        }
+
+        if shouldReloadProject || playerChanged {
+            updateTrackedDiskTimestamps(codesURL: codesURL)
+        }
+        refreshSampleFiles()
+    }
+
+    public var hasOpenProject: Bool {
+        projectDirectory != nil
+    }
+
+    public func closeProject() {
+        isPlaying = false
+        projectRootDirectory = nil
+        projectDirectory = nil
+        outputsDirectory = nil
+        activeSelection = nil
+        currentFrame = 0
+        statusMessage = "Ready"
+    }
+
+    private func recordRecentProject(name: String, rootURL: URL, width: Int, height: Int) {
+        let item = RecentProjectItem(name: name, path: rootURL.path, resolution: "\(width)×\(height)")
+        var list = recentProjects.filter { $0.path != item.path }
+        list.insert(item, at: 0)
+        recentProjects = Array(list.prefix(8))
+        if let data = try? JSONEncoder().encode(recentProjects) {
+            UserDefaults.standard.set(data, forKey: Self.recentsKey)
+        }
+    }
+
+    private func loadRecentProjects() {
+        var items: [RecentProjectItem] = []
+        if let data = UserDefaults.standard.data(forKey: Self.recentsKey),
+           let saved = try? JSONDecoder().decode([RecentProjectItem].self, from: data) {
+            items = saved.filter { FileManager.default.fileExists(atPath: $0.path) }
+        }
+
+        // Also scan /Users/mdreal/DND/Video (up to depth 2) for existing projects
+        let base = URL(fileURLWithPath: "/Users/mdreal/DND/Video")
+        if let children = try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil) {
+            for child in children where child.lastPathComponent != "remotion-editor" {
+                addDiscoveredIfProject(at: child, into: &items)
+                if let nested = try? FileManager.default.contentsOfDirectory(at: child, includingPropertiesForKeys: nil) {
+                    for sub in nested {
+                        addDiscoveredIfProject(at: sub, into: &items)
+                    }
+                }
+            }
+        }
+        recentProjects = Array(items.prefix(8))
+    }
+
+    private func addDiscoveredIfProject(at url: URL, into items: inout [RecentProjectItem]) {
+        let fm = FileManager.default
+        let codesDir = url.appendingPathComponent("codes")
+        let manifest = codesDir.appendingPathComponent(ProjectStore.manifestFilename)
+        let pkg = codesDir.appendingPathComponent("package.json")
+        guard fm.fileExists(atPath: manifest.path) || fm.fileExists(atPath: pkg.path) else { return }
+        guard !items.contains(where: { $0.path == url.path }) else { return }
+
+        if let loaded = try? store.load(from: codesDir) {
+            items.append(RecentProjectItem(
+                name: loaded.projectName,
+                path: url.path,
+                resolution: "\(loaded.composition.width)×\(loaded.composition.height)"
+            ))
+        }
+    }
+
+    public var selectedSceneIndex: Int? {
+        guard let id = selectedSceneId else { return nil }
+        return project.scenes.firstIndex(where: { $0.id == id })
+    }
+
+    public var selectedScene: SceneClip? {
+        get {
+            guard let idx = selectedSceneIndex else { return nil }
+            return project.scenes[idx]
+        }
+        set {
+            guard let idx = selectedSceneIndex, let val = newValue else { return }
+            project.scenes[idx] = val
+            persistAndNotify()
+        }
+    }
+
+    public func openProject(at url: URL) throws {
+        let resolved = store.resolveDirectories(from: url)
+        _ = store.rebuildPlayerBundleIfNeeded(codesURL: resolved.codesURL, force: false)
+        let loaded = try store.load(from: resolved.codesURL)
+        self.projectRootDirectory = resolved.rootURL
+        self.projectDirectory = resolved.codesURL
+        self.outputsDirectory = resolved.outputsURL
+        self.sampleDirectory = resolved.sampleURL
+        self.project = loaded
+        self.selectedSceneId = loaded.scenes.first?.id
+        self.currentFrame = loaded.scenes.isEmpty ? 0 : min(25, max(0, loaded.totalDurationFrames - 1))
+        self.isPlaying = false
+        self.activeSelection = nil
+        self.webReloadTick += 1
+        self.projectRevision += 1
+        self.statusMessage = "Opened \(loaded.projectName)"
+        if resolved.rootURL.path != Self.defaultTemplateURL.path && resolved.rootURL.path != Self.blankTemplateURL.path {
+            recordRecentProject(name: loaded.projectName, rootURL: resolved.rootURL, width: loaded.composition.width, height: loaded.composition.height)
+        }
+        updateTrackedDiskTimestamps(codesURL: resolved.codesURL)
+        refreshSampleFiles()
+        analyzeAllAudioTracks()
+    }
+
+    public func refreshSampleFiles() {
+        guard let sampleDir = sampleDirectory,
+              let files = try? FileManager.default.contentsOfDirectory(at: sampleDir, includingPropertiesForKeys: nil) else {
+            sampleFiles = []
+            return
+        }
+        sampleFiles = files.filter { !$0.lastPathComponent.hasPrefix(".") }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    public func importSampleFile(from sourceURL: URL) {
+        guard let sampleDir = sampleDirectory else { return }
+        try? FileManager.default.createDirectory(at: sampleDir, withIntermediateDirectories: true)
+        let dest = sampleDir.appendingPathComponent(sourceURL.lastPathComponent)
+        if sourceURL != dest {
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.copyItem(at: sourceURL, to: dest)
+        }
+        refreshSampleFiles()
+        statusMessage = "Added sample: \(sourceURL.lastPathComponent)"
+    }
+
+    public func rebuildAndReloadPreview() {
+        guard let codesURL = projectDirectory else { return }
+        statusMessage = "Rebuilding preview bundle..."
+        Task.detached { [weak self] in
+            let rebuilt = ProjectStore().rebuildPlayerBundleIfNeeded(codesURL: codesURL, force: true)
+            await MainActor.run {
+                guard let self else { return }
+                if let reloaded = try? self.store.load(from: codesURL) {
+                    self.project = reloaded
+                }
+                self.webReloadTick += 1
+                self.projectRevision += 1
+                self.statusMessage = rebuilt ? "Preview synced with source code" : "Reloaded preview"
+            }
+        }
+    }
+
+    public func createNewProject(name: String, at destinationURL: URL) throws {
+        let created = try store.createFromTemplate(
+            templateURL: Self.defaultTemplateURL,
+            destinationURL: destinationURL,
+            projectName: name
+        )
+        self.projectRootDirectory = destinationURL
+        self.projectDirectory = destinationURL
+        self.outputsDirectory = destinationURL.appendingPathComponent("outputs")
+        self.project = created
+        self.selectedSceneId = created.scenes.first?.id
+        self.currentFrame = min(25, max(0, created.totalDurationFrames - 1))
+        self.activeSelection = nil
+        self.projectRevision += 1
+        self.statusMessage = "Created \(name)"
+        analyzeAllAudioTracks()
+    }
+
+    public func createStructuredVideoProject(
+        name: String,
+        rootURL: URL,
+        templateKind: ProjectTemplateKind = .blank,
+        customTemplateURL: URL? = nil,
+        width: Int,
+        height: Int,
+        fps: Int,
+        targetDurationSeconds: Int = 45,
+        brandName: String,
+        websiteUrl: String,
+        ctaText: String,
+        ratioLabel: String,
+        autoWriteScript: Bool = false,
+        scriptTopic: String = "",
+        languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)]
+    ) throws {
+        let created = try store.createStructuredProject(
+            templateURL: Self.defaultTemplateURL,
+            blankTemplateURL: Self.blankTemplateURL,
+            customTemplateURL: customTemplateURL,
+            rootURL: rootURL,
+            projectName: name,
+            templateKind: templateKind,
+            width: width,
+            height: height,
+            fps: fps,
+            targetDurationSeconds: targetDurationSeconds,
+            brandName: brandName,
+            websiteUrl: websiteUrl,
+            ctaText: ctaText,
+            ratioLabel: ratioLabel,
+            autoWriteScript: autoWriteScript,
+            scriptTopic: scriptTopic,
+            languages: languages
+        )
+        self.projectRootDirectory = rootURL
+        self.projectDirectory = rootURL.appendingPathComponent("codes")
+        self.outputsDirectory = rootURL.appendingPathComponent("outputs")
+        self.sampleDirectory = rootURL.appendingPathComponent("sample")
+        self.project = created
+        self.selectedSceneId = created.scenes.first?.id
+        self.currentFrame = 0
+        self.isPlaying = false
+        self.activeSelection = nil
+        self.webReloadTick += 1
+        self.projectRevision += 1
+        self.statusMessage = "Created \(name) (\(width)×\(height) • \(targetDurationSeconds)s @ \(fps)fps)"
+        recordRecentProject(name: name, rootURL: rootURL, width: width, height: height)
+        updateTrackedDiskTimestamps(codesURL: rootURL.appendingPathComponent("codes"))
+        refreshSampleFiles()
+        analyzeAllAudioTracks()
+    }
+
+    public func openInAntigravityIDE() {
+        let targetURL = projectRootDirectory ?? projectDirectory ?? Self.defaultTemplateURL
+        let agentsURL = targetURL.appendingPathComponent("AGENTS.md")
+
+        let ideCLI = "/Applications/Antigravity IDE.app/Contents/Resources/app/bin/antigravity-ide"
+        if FileManager.default.isExecutableFile(atPath: ideCLI) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            var args = ["bash", ideCLI, "-n", targetURL.path]
+            if FileManager.default.fileExists(atPath: agentsURL.path) {
+                args.append(agentsURL.path)
+            }
+            proc.arguments = args
+            var env = ProcessInfo.processInfo.environment
+            env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+            proc.environment = env
+            do {
+                try proc.run()
+                statusMessage = "Opened \(targetURL.lastPathComponent) in Antigravity IDE"
+                return
+            } catch {
+                statusMessage = "Failed CLI launch: \(error.localizedDescription)"
+            }
+        }
+
+        for appPath in ["/Applications/Antigravity IDE.app", "/Applications/Antigravity.app"] {
+            let appURL = URL(fileURLWithPath: appPath)
+            if FileManager.default.fileExists(atPath: appURL.path) {
+                let cfg = NSWorkspace.OpenConfiguration()
+                cfg.activates = true
+                NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: cfg) { _, err in
+                    Task { @MainActor in
+                        if let err {
+                            self.statusMessage = "Failed to open Antigravity IDE: \(err.localizedDescription)"
+                        } else {
+                            self.statusMessage = "Opened \(targetURL.lastPathComponent) in Antigravity IDE"
+                        }
+                    }
+                }
+                return
+            }
+        }
+        statusMessage = "Antigravity IDE not found at /Applications/Antigravity IDE.app"
+    }
+
+    public func persistAndNotify() {
+        projectRevision += 1
+        guard let dir = projectDirectory else { return }
+        try? store.save(project, to: dir)
+        updateTrackedDiskTimestamps(codesURL: dir)
+    }
+
+    public func addScene(_ type: SceneType) {
+        let trans = project.scenes.isEmpty ? TransitionSpec(type: .none, durationFrames: 0) : TransitionSpec(type: .fade, durationFrames: 18)
+        let clip = SceneClip(type: type, transitionIn: trans)
+        project.scenes.append(clip)
+        selectedSceneId = clip.id
+        persistAndNotify()
+    }
+
+    public func deleteSelectedScene() {
+        guard let idx = selectedSceneIndex else { return }
+        project.scenes.remove(at: idx)
+        if project.scenes.isEmpty {
+            selectedSceneId = nil
+            currentFrame = 0
+        } else {
+            selectedSceneId = project.scenes[min(idx, project.scenes.count - 1)].id
+            if project.scenes.indices.contains(0) {
+                project.scenes[0].transitionIn = TransitionSpec(type: .none, durationFrames: 0)
+            }
+        }
+        persistAndNotify()
+    }
+
+    public func updateElementOffset(sceneId: String, elementId: String, x: Double, y: Double) {
+        guard let idx = project.scenes.firstIndex(where: { $0.id == sceneId }) else { return }
+        var map = project.scenes[idx].offsets ?? [:]
+        map[elementId] = ElementOffset(x: x, y: y)
+        project.scenes[idx].offsets = map
+        statusMessage = "Moved '\(elementId)' to (\(Int(x)), \(Int(y)))"
+        persistAndNotify()
+    }
+
+    public func resetSceneOffsets(at index: Int) {
+        guard index >= 0 && index < project.scenes.count else { return }
+        project.scenes[index].offsets = nil
+        statusMessage = "Reset positions for \(project.scenes[index].title)"
+        persistAndNotify()
+    }
+
+    public func setAreaSelection(frame: Int, sceneId: String, region: CanvasRect, elements: [SelectedCanvasElement]) {
+        let idx = project.scenes.firstIndex(where: { $0.id == sceneId }) ?? sceneIndexForFrame(frame)
+        let matchedScene = idx.flatMap { i in (i >= 0 && i < project.scenes.count) ? project.scenes[i] : nil }
+        if let matchedScene {
+            selectedSceneId = matchedScene.id
+        }
+
+        let fps = Double(max(1, project.composition.fps))
+        let sel = CanvasAreaSelection(
+            frame: frame,
+            timeSeconds: Double(frame) / fps,
+            sceneId: matchedScene?.id ?? sceneId,
+            sceneIndex: idx,
+            sceneType: matchedScene?.type.rawValue,
+            sceneTitle: matchedScene?.title,
+            sourceFile: matchedScene?.type.sourceFileName,
+            region: region,
+            elements: elements
+        )
+        activeSelection = sel
+        if let dir = projectDirectory {
+            try? store.saveSelection(sel, to: dir)
+        }
+        let elNames = elements.map(\.elementId).joined(separator: ", ")
+        statusMessage = elements.isEmpty
+            ? "Selected region (\(Int(region.width))×\(Int(region.height)))"
+            : "Selected [\(elNames)] in \(matchedScene?.type.sourceFileName ?? "scene")"
+    }
+
+    public func clearAreaSelection() {
+        activeSelection = nil
+        clearSelectionTick += 1
+        if let dir = projectDirectory {
+            try? store.saveSelection(nil, to: dir)
+        }
+        statusMessage = "Cleared area selection"
+    }
+
+    public func copySelectionContextToClipboard() {
+        guard let sel = activeSelection else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(sel), let jsonStr = String(data: data, encoding: .utf8) {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(jsonStr, forType: .string)
+            statusMessage = "Copied selected area context to clipboard"
+        }
+    }
+
+    private func sceneIndexForFrame(_ frame: Int) -> Int? {
+        for i in 0..<project.scenes.count {
+            let start = project.sceneStartFrame(at: i)
+            let end = start + project.scenes[i].durationFrames
+            if frame >= start && frame <= end {
+                return i
+            }
+        }
+        return project.scenes.isEmpty ? nil : 0
+    }
+
+    public func moveScene(from sourceIndex: Int, direction: Int) {
+        let target = sourceIndex + direction
+        guard target >= 0 && target < project.scenes.count else { return }
+        let item = project.scenes.remove(at: sourceIndex)
+        project.scenes.insert(item, at: target)
+        if target == 0 {
+            project.scenes[0].transitionIn = TransitionSpec(type: .none, durationFrames: 0)
+        }
+        persistAndNotify()
+    }
+
+    public func importAudio(from sourceURL: URL) {
+        guard let dir = projectDirectory else { return }
+        let publicDir = dir.appendingPathComponent("public")
+        try? FileManager.default.createDirectory(at: publicDir, withIntermediateDirectories: true)
+        let destURL = publicDir.appendingPathComponent(sourceURL.lastPathComponent)
+        if sourceURL != destURL {
+            try? FileManager.default.removeItem(at: destURL)
+            try? FileManager.default.copyItem(at: sourceURL, to: destURL)
+        }
+
+        if let analysis = try? analyzer.analyze(url: destURL) {
+            let frames = Int(round(analysis.durationSeconds * Double(project.composition.fps)))
+            let clip = AudioClip(
+                name: sourceURL.lastPathComponent,
+                filePath: sourceURL.lastPathComponent,
+                startFrame: 0,
+                durationFrames: frames,
+                volume: 1.0,
+                detectedPausesSec: analysis.pauseTimestampsSec
+            )
+            project.audioTracks.append(clip)
+            audioWaveforms[clip.id] = analysis.waveformPeaks
+            selectedAudioId = clip.id
+            persistAndNotify()
+            statusMessage = "Added voice layer \(clip.name) (\(analysis.pauseTimestampsSec.count) pauses)"
+        }
+    }
+
+    public func removeAudioTrack(id: String) {
+        project.audioTracks.removeAll(where: { $0.id == id })
+        audioWaveforms.removeValue(forKey: id)
+        if selectedAudioId == id {
+            selectedAudioId = project.audioTracks.first?.id
+        }
+        persistAndNotify()
+        statusMessage = "Removed audio layer"
+    }
+
+    public func updateAudioStartFrame(id: String, startFrame: Int) {
+        guard let idx = project.audioTracks.firstIndex(where: { $0.id == id }) else { return }
+        project.audioTracks[idx].startFrame = max(0, startFrame)
+        persistAndNotify()
+    }
+
+    public func updateAudioVolume(id: String, volume: Double) {
+        guard let idx = project.audioTracks.firstIndex(where: { $0.id == id }) else { return }
+        project.audioTracks[idx].volume = min(1.0, max(0.0, volume))
+        persistAndNotify()
+    }
+
+    public func autoSyncScenesToAudio() {
+        let selected = project.audioTracks.first(where: { $0.id == selectedAudioId })
+        guard let audio = selected ?? project.audioTracks.first else {
+            statusMessage = "No audio track loaded to sync"
+            return
+        }
+        let pauses = audio.detectedPausesSec.sorted()
+        guard !pauses.isEmpty, !project.scenes.isEmpty else {
+            statusMessage = "No pauses detected in audio"
+            return
+        }
+
+        let fps = Double(project.composition.fps)
+        let totalAudioSec = Double(audio.durationFrames) / fps
+        // Build cut points from pauses (up to scenes.count - 1 cuts)
+        var boundaries: [Double] = [0.0]
+        for p in pauses where boundaries.count < project.scenes.count {
+            if p - (boundaries.last ?? 0) >= 2.0 {
+                boundaries.append(p)
+            }
+        }
+        while boundaries.count < project.scenes.count {
+            let last = boundaries.last ?? 0
+            boundaries.append(min(totalAudioSec, last + 3.5))
+        }
+        boundaries.append(max(totalAudioSec + 0.5, (boundaries.last ?? 0) + 3.0))
+
+        for i in 0..<project.scenes.count {
+            let startSec = boundaries[i]
+            let endSec = boundaries[i + 1]
+            let overlapSec = (i < project.scenes.count - 1 && project.scenes[i + 1].transitionIn.type != .none)
+                ? Double(project.scenes[i + 1].transitionIn.durationFrames) / fps
+                : 0.0
+            let durFrames = max(60, Int(round((endSec - startSec + overlapSec) * fps)))
+            project.scenes[i].durationFrames = durFrames
+        }
+        persistAndNotify()
+        statusMessage = "Synced \(project.scenes.count) scenes to voiceover pauses"
+    }
+
+    public func startRender(outputURL: URL, codec: String = "h264") {
+        guard let dir = projectDirectory else { return }
+        persistAndNotify()
+        showRenderSheet = true
+        let total = project.totalDurationFrames
+        let compId = project.composition.id
+
+        Task {
+            do {
+                _ = try await renderManager.render(
+                    projectDirectory: dir,
+                    compositionId: compId,
+                    outputURL: outputURL,
+                    codec: codec,
+                    totalFrames: total
+                ) { [weak self] prog in
+                    Task { @MainActor in
+                        self?.renderProgress = prog
+                    }
+                }
+            } catch {
+                self.renderProgress.errorMessage = error.localizedDescription
+                self.renderProgress.isRendering = false
+            }
+        }
+    }
+
+    private func analyzeAllAudioTracks() {
+        guard let dir = projectDirectory else { return }
+        for idx in project.audioTracks.indices {
+            let track = project.audioTracks[idx]
+            let fileURL = dir.appendingPathComponent("public").appendingPathComponent(track.filePath)
+            if FileManager.default.fileExists(atPath: fileURL.path),
+               let result = try? analyzer.analyze(url: fileURL) {
+                audioWaveforms[track.id] = result.waveformPeaks
+                if project.audioTracks[idx].detectedPausesSec.isEmpty {
+                    project.audioTracks[idx].detectedPausesSec = result.pauseTimestampsSec
+                }
+                if project.audioTracks[idx].durationFrames == 0 {
+                    project.audioTracks[idx].durationFrames = Int(round(result.durationSeconds * Double(project.composition.fps)))
+                }
+            }
+        }
+    }
+
+    private func startIPC() {
+        let server = IPCServer { [weak self] cmd in
+            await MainActor.run {
+                guard let self else { return IPCResponse(ok: false, message: "App deallocated") }
+                return self.handleIPCCommand(cmd)
+            }
+        }
+        try? server.start()
+        self.ipcServer = server
+    }
+
+    private func handleIPCCommand(_ cmd: IPCCommand) -> IPCResponse {
+        switch cmd.action {
+        case "ping":
+            return IPCResponse(ok: true, message: "RemotionEditorApp alive")
+        case "get_state":
+            let encoder = JSONEncoder()
+            if let data = try? encoder.encode(project),
+               let jsonVal = try? JSONDecoder().decode(JSONValue.self, from: data) {
+                return IPCResponse(ok: true, message: "OK", data: [
+                    "project": jsonVal,
+                    "projectDirectory": .string(projectDirectory?.path ?? ""),
+                    "currentFrame": .number(Double(currentFrame))
+                ])
+            }
+            return IPCResponse(ok: false, message: "Encode error")
+        case "get_selection":
+            if let sel = activeSelection,
+               let data = try? JSONEncoder().encode(sel),
+               let jsonVal = try? JSONDecoder().decode(JSONValue.self, from: data) {
+                return IPCResponse(ok: true, message: "OK", data: ["selection": jsonVal])
+            }
+            return IPCResponse(ok: false, message: "No area currently selected on canvas")
+        case "open_project":
+            if let path = cmd.payload?["path"]?.stringValue {
+                do {
+                    try openProject(at: URL(fileURLWithPath: path))
+                    return IPCResponse(ok: true, message: "Opened \(path)")
+                } catch {
+                    return IPCResponse(ok: false, message: error.localizedDescription)
+                }
+            }
+            return IPCResponse(ok: false, message: "Missing path")
+        case "reload_from_disk":
+            if let dir = projectDirectory {
+                _ = store.rebuildPlayerBundleIfNeeded(codesURL: dir, force: false)
+                try? openProject(at: dir)
+                return IPCResponse(ok: true, message: "Reloaded project & preview from disk")
+            }
+            return IPCResponse(ok: false, message: "No open project")
+        case "rebuild_preview":
+            rebuildAndReloadPreview()
+            return IPCResponse(ok: true, message: "Rebuilding preview bundle")
+        case "seek":
+            if let frame = cmd.payload?["frame"]?.doubleValue {
+                currentFrame = max(0, min(project.totalDurationFrames - 1, Int(frame)))
+                isPlaying = false
+                return IPCResponse(ok: true, message: "Seeked to frame \(currentFrame)")
+            }
+            return IPCResponse(ok: false, message: "Missing frame")
+        case "sync_audio":
+            autoSyncScenesToAudio()
+            return IPCResponse(ok: true, message: statusMessage)
+        case "render":
+            if let outPath = cmd.payload?["outputPath"]?.stringValue {
+                startRender(outputURL: URL(fileURLWithPath: outPath))
+                return IPCResponse(ok: true, message: "Render started to \(outPath)")
+            }
+            return IPCResponse(ok: false, message: "Missing outputPath")
+        default:
+            return IPCResponse(ok: false, message: "Unknown action: \(cmd.action)")
+        }
+    }
+}

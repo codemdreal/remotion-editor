@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "remotion-editor": {
+      "command": "/Users/mdreal/DND/Video/remotion-editor/.build/release/remotion-editor-mcp",
+      "args": []
+    }
+  }
+}

@@ -1,0 +1,17 @@
+# Swift Package Manager & macOS build artifacts
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+RemotionEditor.app/
+*.dmg
+
+# Node / Remotion dependencies & caches
+node_modules/
+.remotion/
+public/player.js
+
+# macOS & IDE
+.DS_Store
+.vscode/
+.idea/

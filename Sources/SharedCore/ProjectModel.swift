@@ -1,0 +1,726 @@
+import Foundation
+
+public enum JSONValue: Codable, Equatable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case array([JSONValue])
+    case object([String: JSONValue])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let b = try? container.decode(Bool.self) {
+            self = .bool(b)
+        } else if let n = try? container.decode(Double.self) {
+            self = .number(n)
+        } else if let s = try? container.decode(String.self) {
+            self = .string(s)
+        } else if let a = try? container.decode([JSONValue].self) {
+            self = .array(a)
+        } else if let o = try? container.decode([String: JSONValue].self) {
+            self = .object(o)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try container.encode(s)
+        case .number(let n): try container.encode(n)
+        case .bool(let b): try container.encode(b)
+        case .array(let a): try container.encode(a)
+        case .object(let o): try container.encode(o)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    public var stringValue: String? {
+        if case .string(let s) = self { return s }
+        return nil
+    }
+
+    public var doubleValue: Double? {
+        if case .number(let n) = self { return n }
+        return nil
+    }
+
+    public var boolValue: Bool? {
+        if case .bool(let b) = self { return b }
+        return nil
+    }
+
+    public var arrayValue: [JSONValue]? {
+        if case .array(let a) = self { return a }
+        return nil
+    }
+}
+
+public enum SceneTheme: String, Codable, CaseIterable, Sendable {
+    case light
+    case dark
+}
+
+public enum TransitionType: String, Codable, CaseIterable, Sendable {
+    case none
+    case fade
+    case slideFromRight = "slide-right"
+    case slideFromBottom = "slide-bottom"
+    case wipeFromRight = "wipe-right"
+    case wipeFromLeft = "wipe-left"
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? "fade"
+        self = TransitionType(rawValue: raw) ?? .fade
+    }
+
+    public var displayName: String {
+        switch self {
+        case .none: return "Cut"
+        case .fade: return "Cross Fade"
+        case .slideFromRight: return "Slide Right"
+        case .slideFromBottom: return "Slide Up"
+        case .wipeFromRight: return "Wipe Right"
+        case .wipeFromLeft: return "Wipe Left"
+        }
+    }
+}
+
+public struct TransitionSpec: Codable, Equatable, Sendable {
+    public var type: TransitionType
+    public var durationFrames: Int
+
+    public init(type: TransitionType = .fade, durationFrames: Int = 18) {
+        self.type = type
+        self.durationFrames = durationFrames
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.type = (try? c.decodeIfPresent(TransitionType.self, forKey: .type)) ?? .fade
+        self.durationFrames = (try? c.decodeIfPresent(Int.self, forKey: .durationFrames)) ?? 18
+    }
+}
+
+public struct SceneType: RawRepresentable, Codable, Equatable, Hashable, Sendable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public static let blankTitle = SceneType(rawValue: "blank_title")
+    public static let hookCycling = SceneType(rawValue: "hook_cycling")
+    public static let painFiles = SceneType(rawValue: "pain_files")
+    public static let painMessages = SceneType(rawValue: "pain_messages")
+    public static let hourglassWaste = SceneType(rawValue: "hourglass_waste")
+    public static let brandReveal = SceneType(rawValue: "brand_reveal")
+    public static let orbitAudience = SceneType(rawValue: "orbit_audience")
+    public static let featureCards3D = SceneType(rawValue: "feature_cards_3d")
+    public static let workspaceFlip = SceneType(rawValue: "workspace_flip")
+    public static let offerHighlight = SceneType(rawValue: "offer_highlight")
+    public static let pricingCta = SceneType(rawValue: "pricing_cta")
+
+    public static let allBuiltIn: [SceneType] = [
+        .blankTitle, .hookCycling, .painFiles, .painMessages, .hourglassWaste,
+        .brandReveal, .orbitAudience, .featureCards3D, .workspaceFlip, .offerHighlight, .pricingCta
+    ]
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self.rawValue = raw
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    public var displayName: String {
+        switch self {
+        case .blankTitle: return "Starter Title Card"
+        case .hookCycling: return "Hook (Cycling Roles)"
+        case .painFiles: return "Pain (Floating Files)"
+        case .painMessages: return "Pain (Chat Bubbles)"
+        case .hourglassWaste: return "Hourglass & Budget Waste"
+        case .brandReveal: return "Brand & Dashboard Reveal"
+        case .orbitAudience: return "Built For Orbit"
+        case .featureCards3D: return "3D Feature Carousel"
+        case .workspaceFlip: return "Workspace Light/Dark Flip"
+        case .offerHighlight: return "Free Offer Highlight"
+        case .pricingCta: return "Pricing & End Card CTA"
+        default:
+            return rawValue
+                .replacingOccurrences(of: "_", with: " ")
+                .capitalized
+        }
+    }
+
+    public var defaultTheme: SceneTheme {
+        switch self {
+        case .blankTitle, .hookCycling, .brandReveal, .workspaceFlip, .offerHighlight:
+            return .light
+        default:
+            return .dark
+        }
+    }
+
+    public var sourceFileName: String {
+        switch self {
+        case .blankTitle: return "src/scenes/BlankTitleScene.tsx"
+        case .hookCycling: return "src/scenes/Scene01Hook.tsx"
+        case .painFiles: return "src/scenes/Scene02PainFiles.tsx"
+        case .painMessages: return "src/scenes/Scene03PainMessages.tsx"
+        case .hourglassWaste: return "src/scenes/Scene04WastingBudget.tsx"
+        case .brandReveal: return "src/scenes/Scene05MeetBrand.tsx"
+        case .orbitAudience: return "src/scenes/Scene06BuiltForOrbit.tsx"
+        case .featureCards3D: return "src/scenes/Scene07FeatureCards.tsx"
+        case .workspaceFlip: return "src/scenes/Scene08WorkspaceFlip.tsx"
+        case .offerHighlight: return "src/scenes/Scene09BestPart.tsx"
+        case .pricingCta: return "src/scenes/Scene10PricingAndCta.tsx"
+        default: return "src/scenes/\(rawValue).tsx"
+        }
+    }
+
+    public var defaultDurationFrames: Int {
+        switch self {
+        case .blankTitle: return 300
+        case .hookCycling: return 270
+        case .painFiles: return 303
+        case .painMessages: return 285
+        case .hourglassWaste: return 330
+        case .brandReveal: return 306
+        case .orbitAudience: return 372
+        case .featureCards3D: return 630
+        case .workspaceFlip: return 222
+        case .offerHighlight: return 465
+        case .pricingCta: return 591
+        default: return 300
+        }
+    }
+
+    public var defaultParams: [String: JSONValue] {
+        switch self {
+        case .blankTitle:
+            return [
+                "kicker": .string("NEW VIDEO PROJECT"),
+                "headline": .string("Your Story Starts Here"),
+                "subtitle": .string("Edit this text in the Scene Inspector or drag it anywhere on canvas.")
+            ]
+        case .hookCycling:
+            return [
+                "prefix": .string("Are You a"),
+                "roles": .array([.string("SaaS Founder"), .string("E-Commerce"), .string("Local Brand")]),
+                "suffix": .string("who is..."),
+                "searchQuery": .string("best seo agency near me")
+            ]
+        case .painFiles:
+            return [
+                "line1": .string("Still Guessing"),
+                "highlight": .string("Google Rankings"),
+                "line3": .string("through...")
+            ]
+        case .painMessages:
+            return [
+                "msg1Sender": .string("Founder / Team"),
+                "msg1Text": .string("Why did our organic traffic drop 38%?"),
+                "msg2Sender": .string("Sales Lead"),
+                "msg2Text": .string("Competitors are ranking #1 for our top keywords!"),
+                "msg3Sender": .string("Marketing"),
+                "msg3Text": .string("Zero qualified inbound leads this week...")
+            ]
+        case .hourglassWaste:
+            return [
+                "prefix": .string("Wasting budget on"),
+                "words": .array([.string("Paid Ads"), .string("Broken Links"), .string("Dead Content")]),
+                "questionLine1": .string("Where are my"),
+                "questionHighlight": .string("Organic Leads?")
+            ]
+        case .brandReveal:
+            return [
+                "badge": .string("AI-Powered"),
+                "callout": .string("Done-For-You SEO Growth Engine")
+            ]
+        case .orbitAudience:
+            return [
+                "centerTitle": .string("Built For"),
+                "nodes": .array([.string("SaaS Teams"), .string("E-Commerce"), .string("Local Brands"), .string("B2B Agencies")])
+            ]
+        case .featureCards3D:
+            return [
+                "card1Title": .string("Rank #1 on Google"),
+                "card1Metric": .string("#1 Position"),
+                "card2Title": .string("Technical SEO"),
+                "card2Metric": .string("99 / 100"),
+                "card3Title": .string("Buyer Keywords"),
+                "card3Metric": .string("42.5K / mo"),
+                "card4Title": .string("Authority Links"),
+                "card4Metric": .string("DR 74+")
+            ]
+        case .workspaceFlip:
+            return [
+                "topLabel": .string("All in one proven"),
+                "bottomHeadline": .string("SEO Growth System")
+            ]
+        case .offerHighlight:
+            return [
+                "intro": .string("The Best Part?"),
+                "offerBadge": .string("100% FREE"),
+                "offerSub": .string("SEO Growth Audit"),
+                "outroTop": .string("Zero Long-Term"),
+                "outroHighlight": .string("Contract Lock-In")
+            ]
+        case .pricingCta:
+            return [
+                "pricingBadge": .string("Transparent Pricing"),
+                "roiTop": .string("Compounding"),
+                "roiHighlight": .string("3x Organic ROI"),
+                "finePrint": .string("Custom SEO roadmap delivered in 48 hours. No obligation.")
+            ]
+        default:
+            return [:]
+        }
+    }
+}
+
+public struct ElementOffset: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double = 0, y: Double = 0) {
+        self.x = x
+        self.y = y
+    }
+}
+
+public struct CanvasRect: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct SelectedCanvasElement: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { elementId }
+    public var elementId: String
+    public var text: String
+    public var rect: CanvasRect
+    public var offset: ElementOffset
+
+    public init(elementId: String, text: String, rect: CanvasRect, offset: ElementOffset) {
+        self.elementId = elementId
+        self.text = text
+        self.rect = rect
+        self.offset = offset
+    }
+}
+
+public struct CanvasAreaSelection: Codable, Equatable, Sendable {
+    public var frame: Int
+    public var timeSeconds: Double
+    public var sceneId: String
+    public var sceneIndex: Int?
+    public var sceneType: String?
+    public var sceneTitle: String?
+    public var sourceFile: String?
+    public var region: CanvasRect
+    public var elements: [SelectedCanvasElement]
+    public var updatedAtISO: String
+
+    public init(
+        frame: Int,
+        timeSeconds: Double,
+        sceneId: String,
+        sceneIndex: Int? = nil,
+        sceneType: String? = nil,
+        sceneTitle: String? = nil,
+        sourceFile: String? = nil,
+        region: CanvasRect,
+        elements: [SelectedCanvasElement],
+        updatedAtISO: String = ISO8601DateFormatter().string(from: Date())
+    ) {
+        self.frame = frame
+        self.timeSeconds = timeSeconds
+        self.sceneId = sceneId
+        self.sceneIndex = sceneIndex
+        self.sceneType = sceneType
+        self.sceneTitle = sceneTitle
+        self.sourceFile = sourceFile
+        self.region = region
+        self.elements = elements
+        self.updatedAtISO = updatedAtISO
+    }
+}
+
+public struct SceneClip: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var type: SceneType
+    public var title: String
+    public var durationFrames: Int
+    public var theme: SceneTheme
+    public var transitionIn: TransitionSpec
+    public var params: [String: JSONValue]
+    public var offsets: [String: ElementOffset]?
+
+    public init(
+        id: String = UUID().uuidString,
+        type: SceneType,
+        title: String? = nil,
+        durationFrames: Int? = nil,
+        theme: SceneTheme? = nil,
+        transitionIn: TransitionSpec = TransitionSpec(),
+        params: [String: JSONValue]? = nil,
+        offsets: [String: ElementOffset]? = nil
+    ) {
+        self.id = id
+        self.type = type
+        self.title = title ?? type.displayName
+        self.durationFrames = durationFrames ?? type.defaultDurationFrames
+        self.theme = theme ?? type.defaultTheme
+        self.transitionIn = transitionIn
+        self.params = params ?? type.defaultParams
+        self.offsets = offsets
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.type = (try? c.decodeIfPresent(SceneType.self, forKey: .type)) ?? .blankTitle
+        self.title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? self.type.displayName
+        self.durationFrames = max(30, (try? c.decodeIfPresent(Int.self, forKey: .durationFrames)) ?? self.type.defaultDurationFrames)
+        self.theme = (try? c.decodeIfPresent(SceneTheme.self, forKey: .theme)) ?? self.type.defaultTheme
+        self.transitionIn = (try? c.decodeIfPresent(TransitionSpec.self, forKey: .transitionIn)) ?? TransitionSpec()
+        self.params = (try? c.decodeIfPresent([String: JSONValue].self, forKey: .params)) ?? [:]
+        self.offsets = try? c.decodeIfPresent([String: ElementOffset].self, forKey: .offsets)
+    }
+}
+
+public struct AudioClip: Codable, Identifiable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var filePath: String
+    public var startFrame: Int
+    public var durationFrames: Int
+    public var volume: Double
+    public var detectedPausesSec: [Double]
+
+    public init(
+        id: String = UUID().uuidString,
+        name: String,
+        filePath: String,
+        startFrame: Int = 0,
+        durationFrames: Int = 0,
+        volume: Double = 1.0,
+        detectedPausesSec: [Double] = []
+    ) {
+        self.id = id
+        self.name = name
+        self.filePath = filePath
+        self.startFrame = startFrame
+        self.durationFrames = durationFrames
+        self.volume = volume
+        self.detectedPausesSec = detectedPausesSec
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Audio Track"
+        self.filePath = (try? c.decodeIfPresent(String.self, forKey: .filePath)) ?? ""
+        self.startFrame = (try? c.decodeIfPresent(Int.self, forKey: .startFrame)) ?? 0
+        self.durationFrames = (try? c.decodeIfPresent(Int.self, forKey: .durationFrames)) ?? 0
+        self.volume = (try? c.decodeIfPresent(Double.self, forKey: .volume)) ?? 1.0
+        self.detectedPausesSec = (try? c.decodeIfPresent([Double].self, forKey: .detectedPausesSec)) ?? []
+    }
+}
+
+public struct VideoLanguage: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id: String { code }
+    public let code: String
+    public let name: String
+    public let nativeName: String
+
+    public init(code: String, name: String, nativeName: String) {
+        self.code = code
+        self.name = name
+        self.nativeName = nativeName
+    }
+
+    public var displayLabel: String {
+        name == nativeName ? name : "\(name) (\(nativeName))"
+    }
+
+    public static let allMajor: [VideoLanguage] = [
+        VideoLanguage(code: "en", name: "English", nativeName: "English"),
+        VideoLanguage(code: "bn", name: "Bangla", nativeName: "বাংলা"),
+        VideoLanguage(code: "hi", name: "Hindi", nativeName: "हिन्दी"),
+        VideoLanguage(code: "ur", name: "Urdu", nativeName: "اردو"),
+        VideoLanguage(code: "ar", name: "Arabic", nativeName: "العربية"),
+        VideoLanguage(code: "es", name: "Spanish", nativeName: "Español"),
+        VideoLanguage(code: "fr", name: "French", nativeName: "Français"),
+        VideoLanguage(code: "de", name: "German", nativeName: "Deutsch"),
+        VideoLanguage(code: "pt", name: "Portuguese", nativeName: "Português"),
+        VideoLanguage(code: "it", name: "Italian", nativeName: "Italiano"),
+        VideoLanguage(code: "ru", name: "Russian", nativeName: "Русский"),
+        VideoLanguage(code: "ja", name: "Japanese", nativeName: "日本語"),
+        VideoLanguage(code: "ko", name: "Korean", nativeName: "한국어"),
+        VideoLanguage(code: "zh", name: "Chinese", nativeName: "中文"),
+        VideoLanguage(code: "id", name: "Indonesian", nativeName: "Bahasa Indonesia"),
+        VideoLanguage(code: "tr", name: "Turkish", nativeName: "Türkçe"),
+        VideoLanguage(code: "vi", name: "Vietnamese", nativeName: "Tiếng Việt"),
+        VideoLanguage(code: "th", name: "Thai", nativeName: "ไทย"),
+        VideoLanguage(code: "ms", name: "Malay", nativeName: "Bahasa Melayu"),
+        VideoLanguage(code: "nl", name: "Dutch", nativeName: "Nederlands"),
+        VideoLanguage(code: "pl", name: "Polish", nativeName: "Polski"),
+    ]
+}
+
+public struct LanguageAllocation: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { code }
+    public var code: String
+    public var name: String
+    public var nativeName: String
+    public var ratioPercent: Int
+
+    public var displayLabel: String {
+        name == nativeName ? name : "\(name) (\(nativeName))"
+    }
+
+    public init(code: String, name: String, nativeName: String, ratioPercent: Int) {
+        self.code = code
+        self.name = name
+        self.nativeName = nativeName
+        self.ratioPercent = ratioPercent
+    }
+}
+
+public struct CustomTemplateInfo: Identifiable, Equatable, Sendable {
+    public var id: String { path }
+    public let name: String
+    public let path: String
+    public let isBlankStarter: Bool
+
+    public init(name: String, path: String, isBlankStarter: Bool = false) {
+        self.name = name
+        self.path = path
+        self.isBlankStarter = isBlankStarter
+    }
+}
+
+public enum ProjectTemplateKind: String, Codable, CaseIterable, Sendable, Identifiable {
+    case blank = "blank"
+    case seoPromo = "seo_promo"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .blank: return "Blank Project (Empty Timeline — Uses Your Sample Folder)"
+        case .seoPromo: return "SEO / SaaS Promo Template (10 Scenes)"
+        }
+    }
+}
+
+public enum VideoAspectPreset: String, Codable, CaseIterable, Sendable, Identifiable {
+    case vertical720 = "9:16_720p"
+    case vertical1080 = "9:16_1080p"
+    case landscape1080 = "16:9_1080p"
+    case square1080 = "1:1_1080p"
+    case portrait4x5 = "4:5_1080p"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .vertical720: return "9:16 Vertical (720×1280) — Reels / Shorts"
+        case .vertical1080: return "9:16 Vertical HD (1080×1920) — Full HD"
+        case .landscape1080: return "16:9 Landscape (1920×1080) — YouTube"
+        case .square1080: return "1:1 Square (1080×1080) — Social Feed"
+        case .portrait4x5: return "4:5 Portrait (1080×1350) — LinkedIn / IG"
+        }
+    }
+
+    public var ratioLabel: String {
+        switch self {
+        case .vertical720, .vertical1080: return "9:16"
+        case .landscape1080: return "16:9"
+        case .square1080: return "1:1"
+        case .portrait4x5: return "4:5"
+        }
+    }
+
+    public var width: Int {
+        switch self {
+        case .vertical720: return 720
+        case .vertical1080, .square1080, .portrait4x5: return 1080
+        case .landscape1080: return 1920
+        }
+    }
+
+    public var height: Int {
+        switch self {
+        case .vertical720: return 1280
+        case .vertical1080: return 1920
+        case .landscape1080, .square1080: return 1080
+        case .portrait4x5: return 1350
+        }
+    }
+}
+
+public struct CompositionSettings: Codable, Equatable, Sendable {
+    public var id: String
+    public var width: Int
+    public var height: Int
+    public var fps: Int
+    public var targetDurationSeconds: Int?
+    public var brandName: String
+    public var websiteUrl: String
+    public var ctaText: String
+    public var headlineTag: String
+    public var primaryColor: String
+    public var darkBgColor: String
+    public var lightBgColor: String
+    public var autoWriteScript: Bool?
+    public var scriptTopic: String?
+    public var languages: [LanguageAllocation]?
+
+    public init(
+        id: String = "MainVideo",
+        width: Int = 720,
+        height: Int = 1280,
+        fps: Int = 60,
+        targetDurationSeconds: Int? = 45,
+        brandName: String = "My Brand",
+        websiteUrl: String = "www.example.com",
+        ctaText: String = "Get Started",
+        headlineTag: String = "Welcome",
+        primaryColor: String = "#3B82F6",
+        darkBgColor: String = "#090D14",
+        lightBgColor: String = "#F8FAFC",
+        autoWriteScript: Bool? = false,
+        scriptTopic: String? = nil,
+        languages: [LanguageAllocation]? = nil
+    ) {
+        self.id = id
+        self.width = width
+        self.height = height
+        self.fps = fps
+        self.targetDurationSeconds = targetDurationSeconds
+        self.brandName = brandName
+        self.websiteUrl = websiteUrl
+        self.ctaText = ctaText
+        self.headlineTag = headlineTag
+        self.primaryColor = primaryColor
+        self.darkBgColor = darkBgColor
+        self.lightBgColor = lightBgColor
+        self.autoWriteScript = autoWriteScript
+        self.scriptTopic = scriptTopic
+        self.languages = languages
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? "MainVideo"
+        self.width = (try? c.decodeIfPresent(Int.self, forKey: .width)) ?? 720
+        self.height = (try? c.decodeIfPresent(Int.self, forKey: .height)) ?? 1280
+        self.fps = (try? c.decodeIfPresent(Int.self, forKey: .fps)) ?? 60
+        self.targetDurationSeconds = try? c.decodeIfPresent(Int.self, forKey: .targetDurationSeconds)
+        self.brandName = (try? c.decodeIfPresent(String.self, forKey: .brandName)) ?? "My Brand"
+        self.websiteUrl = (try? c.decodeIfPresent(String.self, forKey: .websiteUrl)) ?? "www.example.com"
+        self.ctaText = (try? c.decodeIfPresent(String.self, forKey: .ctaText)) ?? "Get Started"
+        self.headlineTag = (try? c.decodeIfPresent(String.self, forKey: .headlineTag)) ?? "Welcome"
+        self.primaryColor = (try? c.decodeIfPresent(String.self, forKey: .primaryColor)) ?? "#3B82F6"
+        self.darkBgColor = (try? c.decodeIfPresent(String.self, forKey: .darkBgColor)) ?? "#090D14"
+        self.lightBgColor = (try? c.decodeIfPresent(String.self, forKey: .lightBgColor)) ?? "#F8FAFC"
+        self.autoWriteScript = try? c.decodeIfPresent(Bool.self, forKey: .autoWriteScript)
+        self.scriptTopic = try? c.decodeIfPresent(String.self, forKey: .scriptTopic)
+        self.languages = try? c.decodeIfPresent([LanguageAllocation].self, forKey: .languages)
+    }
+}
+
+public struct RemotionProject: Codable, Equatable, Sendable {
+    public var version: Int
+    public var projectName: String
+    public var composition: CompositionSettings
+    public var scenes: [SceneClip]
+    public var audioTracks: [AudioClip]
+
+    public init(
+        version: Int = 1,
+        projectName: String = "New Video",
+        composition: CompositionSettings = CompositionSettings(),
+        scenes: [SceneClip] = [],
+        audioTracks: [AudioClip] = []
+    ) {
+        self.version = version
+        self.projectName = projectName
+        self.composition = composition
+        self.scenes = scenes
+        self.audioTracks = audioTracks
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 1
+        self.projectName = (try? c.decodeIfPresent(String.self, forKey: .projectName)) ?? "Untitled Project"
+        self.composition = (try? c.decodeIfPresent(CompositionSettings.self, forKey: .composition)) ?? CompositionSettings()
+        self.scenes = (try? c.decodeIfPresent([SceneClip].self, forKey: .scenes)) ?? []
+        self.audioTracks = (try? c.decodeIfPresent([AudioClip].self, forKey: .audioTracks)) ?? []
+    }
+
+    public var totalDurationFrames: Int {
+        guard !scenes.isEmpty else {
+            return max(60, (composition.targetDurationSeconds ?? 45) * max(1, composition.fps))
+        }
+        let raw = scenes.reduce(0) { $0 + $1.durationFrames }
+        let overlap = scenes.dropFirst().reduce(0) { acc, scene in
+            acc + (scene.transitionIn.type == .none ? 0 : scene.transitionIn.durationFrames)
+        }
+        return max(60, raw - overlap)
+    }
+
+    public func sceneStartFrame(at index: Int) -> Int {
+        guard index > 0 && index < scenes.count else { return 0 }
+        var cursor = 0
+        for i in 0..<index {
+            cursor += scenes[i].durationFrames
+            let nextTrans = scenes[i + 1].transitionIn
+            if nextTrans.type != .none {
+                cursor -= nextTrans.durationFrames
+            }
+        }
+        return max(0, cursor)
+    }
+
+    public static func blankStarterScenes(projectName: String) -> [SceneClip] {
+        []
+    }
+
+    public static func defaultSeoScenes() -> [SceneClip] {
+        [
+            SceneClip(type: .hookCycling, transitionIn: TransitionSpec(type: .none, durationFrames: 0)),
+            SceneClip(type: .painFiles, transitionIn: TransitionSpec(type: .wipeFromRight, durationFrames: 18)),
+            SceneClip(type: .painMessages, transitionIn: TransitionSpec(type: .slideFromBottom, durationFrames: 18)),
+            SceneClip(type: .hourglassWaste, transitionIn: TransitionSpec(type: .fade, durationFrames: 18)),
+            SceneClip(type: .brandReveal, transitionIn: TransitionSpec(type: .wipeFromLeft, durationFrames: 18)),
+            SceneClip(type: .orbitAudience, transitionIn: TransitionSpec(type: .fade, durationFrames: 18)),
+            SceneClip(type: .featureCards3D, transitionIn: TransitionSpec(type: .slideFromRight, durationFrames: 18)),
+            SceneClip(type: .workspaceFlip, transitionIn: TransitionSpec(type: .fade, durationFrames: 18)),
+            SceneClip(type: .offerHighlight, transitionIn: TransitionSpec(type: .slideFromBottom, durationFrames: 18)),
+            SceneClip(type: .pricingCta, transitionIn: TransitionSpec(type: .fade, durationFrames: 18))
+        ]
+    }
+}

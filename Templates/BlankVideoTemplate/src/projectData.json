@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "projectName": "New Video",
+  "composition": {
+    "id": "MainVideo",
+    "width": 720,
+    "height": 1280,
+    "fps": 60,
+    "targetDurationSeconds": 45,
+    "brandName": "My Brand",
+    "websiteUrl": "www.example.com",
+    "ctaText": "Get Started",
+    "headlineTag": "Welcome",
+    "primaryColor": "#3B82F6",
+    "darkBgColor": "#090D14",
+    "lightBgColor": "#F8FAFC"
+  },
+  "scenes": [],
+  "audioTracks": []
+}

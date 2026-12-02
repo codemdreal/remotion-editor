@@ -1,0 +1,200 @@
+import SwiftUI
+import SharedCore
+import UniformTypeIdentifiers
+
+public struct AssetSidebarView: View {
+    @ObservedObject var viewModel: EditorViewModel
+    @State private var showAudioImporter = false
+    @State private var showSampleImporter = false
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack {
+                Label("Project Assets", systemImage: "folder.fill")
+                    .font(.headline)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+
+            Divider()
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    // 1. Sample Folder (Strictly isolated to this project)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("SAMPLE FOLDER")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                showSampleImporter = true
+                            } label: {
+                                Label("Add", systemImage: "plus.circle")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Import a reference sample video into this project's sample/ folder")
+                        }
+                        .padding(.horizontal, 12)
+
+                        if viewModel.sampleFiles.isEmpty {
+                            Button {
+                                showSampleImporter = true
+                            } label: {
+                                Label("Add Sample Video...", systemImage: "video.badge.plus")
+                                    .font(.caption)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.small)
+                            .padding(.horizontal, 12)
+                        } else {
+                            ForEach(viewModel.sampleFiles, id: \.path) { fileURL in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "film.fill")
+                                        .foregroundStyle(.blue)
+                                    Text(fileURL.lastPathComponent)
+                                        .font(.caption.bold())
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    // 2. Voice & Audio Layers
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("VOICE & AUDIO LAYERS")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button {
+                                showAudioImporter = true
+                            } label: {
+                                Label("Add", systemImage: "plus.circle")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Add Voiceover or Audio Layer (.wav / .mp3)")
+                        }
+                        .padding(.horizontal, 12)
+
+                        if viewModel.project.audioTracks.isEmpty {
+                            Button {
+                                showAudioImporter = true
+                            } label: {
+                                Label("Add Voice Layer...", systemImage: "waveform.badge.plus")
+                                    .font(.caption)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .controlSize(.small)
+                            .padding(.horizontal, 12)
+                        } else {
+                            ForEach(Array(viewModel.project.audioTracks.enumerated()), id: \.element.id) { idx, track in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "waveform")
+                                        .foregroundStyle(viewModel.selectedAudioId == track.id ? .green : .secondary)
+                                    VStack(alignment: .leading) {
+                                        Text("A\(idx + 1): \(track.name)")
+                                            .font(.caption.bold())
+                                            .lineLimit(1)
+                                        Text("\(Int(track.volume * 100))% vol • \(track.detectedPausesSec.count) pauses")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button {
+                                        viewModel.removeAudioTrack(id: track.id)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    viewModel.selectedAudioId = track.id
+                                }
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    // 3. Project Scenes Outline
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("PROJECT SCENES (\(viewModel.project.scenes.count))")
+                            .font(.caption2.bold())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 12)
+
+                        if viewModel.project.scenes.isEmpty {
+                            Text("No scenes yet. Add a sample video & prompt Antigravity with @AGENTS.md.")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 12)
+                        } else {
+                            ForEach(Array(viewModel.project.scenes.enumerated()), id: \.element.id) { idx, scene in
+                                Button {
+                                    viewModel.selectedSceneId = scene.id
+                                    viewModel.currentFrame = viewModel.project.sceneStartFrame(at: idx)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Circle()
+                                            .fill(viewModel.selectedSceneId == scene.id ? Color.green : Color.secondary.opacity(0.5))
+                                            .frame(width: 8, height: 8)
+                                        Text("\(idx + 1). \(scene.title)")
+                                            .font(.system(size: 12, weight: viewModel.selectedSceneId == scene.id ? .bold : .medium))
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Text(String(format: "%.1fs", Double(scene.durationFrames) / Double(max(1, viewModel.project.composition.fps))))
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 5)
+                                    .background(viewModel.selectedSceneId == scene.id ? Color.green.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 12)
+            }
+        }
+        .frame(minWidth: 230, idealWidth: 255, maxWidth: 290)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .fileImporter(
+            isPresented: $showAudioImporter,
+            allowedContentTypes: [.audio, .wav, .mp3, .mpeg4Audio],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.importAudio(from: url)
+            }
+        }
+        .fileImporter(
+            isPresented: $showSampleImporter,
+            allowedContentTypes: [.movie, .mpeg4Movie, .quickTimeMovie, .image],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.importSampleFile(from: url)
+            }
+        }
+    }
+}
