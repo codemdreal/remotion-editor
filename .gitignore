@@ -5,6 +5,7 @@
 *.xcworkspace
 RemotionEditor.app/
 *.dmg
+dist/
 
 # Node / Remotion dependencies & caches
 node_modules/

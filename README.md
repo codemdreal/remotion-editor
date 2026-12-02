@@ -1,0 +1,77 @@
+# Remotion Studio Mac
+
+A native macOS SwiftUI timeline editor, live Remotion player, voiceover pause sync tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
+
+## Features
+- **Native macOS NLE Timeline & Live Canvas**: Multi-track timeline (`V1` scenes + `A1..An` audio layers), drag-and-drop canvas positioning, and area selection synced to code.
+- **External Code & Scene Sync**: Automatically watches `codes/project.remotion.json`, `codes/src/projectData.json`, and `codes/src/*.{ts,tsx,json,css}`, re-bundling `public/player.js` with `esbuild` so the timeline preview matches rendered MP4s.
+- **Multi-Language Auto-Script Generation**: Generates paired voiceover scripts in `scripts/`:
+  - `voiceover-script-with-timestamps.txt` (`[MM:SS - MM:SS]` aligned to target duration)
+  - `voiceover-script-clean.txt` (pure spoken text without timestamps for external TTS/voiceover tools)
+  - Supports major world languages including **Bangla (`বাংলা`)** with customizable percentage ratios.
+- **Reusable Templates**: Save any completed project as a reusable template for future videos.
+- **Built-in MCP Server (`remotion-editor-mcp`)**: Lets AI agents create projects, manage scenes, sync audio, rebuild previews, and render MP4s.
+
+---
+
+## Setup Guide
+
+### Prerequisites
+- macOS 14+ with Xcode Command Line Tools (`swift` 5.9+)
+- Node.js 18+ & `npm`
+- Google Chrome installed at `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` (used by Remotion for rendering)
+
+### 1. Install Template Dependencies
+```bash
+cd Templates/BlankVideoTemplate
+npm install
+```
+
+### 2. Build & Install `Remotion Studio.app`
+```bash
+swift build -c release
+cp -f .build/release/RemotionEditorApp RemotionEditor.app/Contents/MacOS/RemotionEditorApp
+codesign --force --deep --sign - RemotionEditor.app
+rm -rf "/Applications/Remotion Studio.app"
+cp -R RemotionEditor.app "/Applications/Remotion Studio.app"
+codesign --force --deep --sign - "/Applications/Remotion Studio.app"
+```
+Then launch `/Applications/Remotion Studio.app`.
+
+---
+
+## MCP Guide (`remotion-editor-mcp`)
+
+The Swift package builds the stdio MCP server binary at:
+```
+.build/release/remotion-editor-mcp
+```
+
+### 1. Project-Level `.mcp.json`
+Every new project created by Remotion Studio automatically includes a `.mcp.json` file. To add it manually to any workspace:
+
+```json
+{
+  "mcpServers": {
+    "remotion-editor": {
+      "command": "/Users/mdreal/DND/Video/remotion-editor/.build/release/remotion-editor-mcp",
+      "args": []
+    }
+  }
+}
+```
+*(Update the `command` path to match where you cloned/built `remotion-editor`.)*
+
+### 2. Available MCP Tools
+- `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/`, `scripts/`, `.mcp.json`, `AGENTS.md`, and `README.md` with target duration, language ratios, and optional auto-generated scripts.
+- `open_project` — Opens an existing project root or `codes/` directory.
+- `get_project_state` — Returns the current `RemotionProject` JSON state.
+- `list_scene_types` — Lists built-in scene types.
+- `add_scene` / `update_scene` / `delete_scene` — Manage timeline scenes.
+- `update_brand_props` — Update brand name, URL, CTA, and theme colors.
+- `import_audio` / `sync_scenes_to_audio` — Import audio tracks and align scene cuts to detected speech pauses.
+- `get_selected_area` — Read the user's current canvas marquee selection and tagged elements.
+- `rebuild_preview` — Re-bundle `public/player.js` and refresh the live editor preview.
+- `seek_preview` — Seek the editor playhead to a specific frame.
+- `save_as_template` — Save the current project as a reusable template.
+- `render_video` — Render the composition to MP4.
