@@ -528,6 +528,21 @@ public struct CustomTemplateInfo: Identifiable, Equatable, Sendable {
     }
 }
 
+/// How a project starts: from a built-in/custom template, or from the
+/// user's own sample video with NO template (AI analyses the sample and
+/// builds scenes/code from scratch in that style).
+public enum TemplateMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case template = "template"
+    case fromSample = "fromSample"
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .template: return "From a template"
+        case .fromSample: return "From my sample video (no template)"
+        }
+    }
+}
+
 public enum ProjectTemplateKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case blank = "blank"
     case seoPromo = "seo_promo"
@@ -536,7 +551,7 @@ public enum ProjectTemplateKind: String, Codable, CaseIterable, Sendable, Identi
 
     public var displayName: String {
         switch self {
-        case .blank: return "Blank Project (Empty Timeline — Uses Your Sample Folder)"
+        case .blank: return "Blank Project (Empty Timeline)"
         case .seoPromo: return "SEO / SaaS Promo Template (10 Scenes)"
         }
     }
@@ -611,6 +626,10 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var flowState: ProjectFlowState?
     /// staticFile() path of the user's own logo from assets/, e.g. "assets/logo.svg".
     public var logoPath: String?
+    /// template | fromSample (nil = legacy template project).
+    public var templateMode: TemplateMode?
+    /// Template folder name when templateMode == .template; nil in sample mode.
+    public var templateName: String?
 
     public init(
         id: String = "MainVideo",
@@ -632,7 +651,9 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         scriptSource: ScriptSource? = nil,
         sfxEnabled: Bool? = nil,
         flowState: ProjectFlowState? = nil,
-        logoPath: String? = nil
+        logoPath: String? = nil,
+        templateMode: TemplateMode? = nil,
+        templateName: String? = nil
     ) {
         self.id = id
         self.width = width
@@ -654,6 +675,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.sfxEnabled = sfxEnabled
         self.flowState = flowState
         self.logoPath = logoPath
+        self.templateMode = templateMode
+        self.templateName = templateName
     }
 
     public init(from decoder: Decoder) throws {
@@ -678,6 +701,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.sfxEnabled = try? c.decodeIfPresent(Bool.self, forKey: .sfxEnabled)
         self.flowState = try? c.decodeIfPresent(ProjectFlowState.self, forKey: .flowState)
         self.logoPath = try? c.decodeIfPresent(String.self, forKey: .logoPath)
+        self.templateMode = try? c.decodeIfPresent(TemplateMode.self, forKey: .templateMode)
+        self.templateName = try? c.decodeIfPresent(String.self, forKey: .templateName)
     }
 
     /// Effective workflow state; legacy projects with audio count as synced.
@@ -688,6 +713,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         scriptSource ?? ((autoWriteScript ?? false) ? .aiGenerated : .userProvided)
     }
     public var effectiveSfxEnabled: Bool { sfxEnabled ?? true }
+    public var effectiveTemplateMode: TemplateMode { templateMode ?? .template }
     /// Trimmed topic, nil when blank.
     public var effectiveScriptTopic: String? {
         let t = (scriptTopic ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

@@ -120,7 +120,18 @@ final class MCPHandler {
                     return textResult("Missing destinationPath", isError: true)
                 }
                 let projName = args["projectName"]?.stringValue ?? "New Remotion Video"
+                // mode/templateMode: "template" (default) or "fromSample" (no
+                // template — AI analyses sample/ and builds from scratch).
+                let modeRaw = args["mode"]?.stringValue ?? args["templateMode"]?.stringValue ?? "template"
+                guard let templateMode = TemplateMode(rawValue: modeRaw) else {
+                    return textResult("Invalid mode '\(modeRaw)'. Use 'template' or 'fromSample'.", isError: true)
+                }
                 let templateKind = ProjectTemplateKind(rawValue: args["templateKind"]?.stringValue ?? "blank") ?? .blank
+                let samplePath = args["samplePath"]?.stringValue
+                if templateMode == .fromSample, let samplePath,
+                   !FileManager.default.fileExists(atPath: samplePath) {
+                    return textResult("samplePath not found: \(samplePath)", isError: true)
+                }
                 let preset = VideoAspectPreset(rawValue: args["aspectPreset"]?.stringValue ?? "") ?? .vertical720
                 let width = args["width"]?.doubleValue.map { Int($0) } ?? preset.width
                 let height = args["height"]?.doubleValue.map { Int($0) } ?? preset.height
@@ -176,12 +187,14 @@ final class MCPHandler {
                     languages: langAllocs,
                     scriptSource: scriptSource,
                     sfxEnabled: sfxEnabled,
-                    userScript: userScript
+                    userScript: userScript,
+                    templateMode: templateMode,
+                    sampleFileURL: samplePath.map { URL(fileURLWithPath: $0) }
                 )
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -201,7 +214,7 @@ final class MCPHandler {
                 let data = try JSONEncoder().encode(proj)
                 let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
                 let root = store.resolveDirectories(from: url).rootURL
-                return textResult("topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
+                return textResult("templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
 
             case "update_brand_props":
                 guard let url = await resolveProjectURL(args) else {
@@ -392,7 +405,7 @@ final class MCPHandler {
                 let root = store.resolveDirectories(from: url).rootURL
                 guard let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) else {
                     let proj = try store.load(from: url)
-                    return textResult("No audio yet in \(store.audioDirectory(rootURL: root).path). State: \(proj.composition.effectiveFlowState.rawValue). Drop voiceover.mp3/.wav there.")
+                    return textResult("No audio yet in \(store.audioDirectory(rootURL: root).path). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Drop voiceover.mp3/.wav there.")
                 }
                 let synced = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
                 await notifyGUIReload()
@@ -588,10 +601,13 @@ final class MCPHandler {
 
         return .array([
             tool("list_scene_types", "List all available built-in Remotion scene types.", [:]),
-            tool("create_project_from_template", "Create a new structured Remotion video workspace (codes/, outputs/, sample/ style-reference, assets/ logo+images to use, scripts/, audio/, .mcp.json, AGENTS.md, README.md). Defaults to a clean blank project.", [
+            tool("create_project_from_template", "Create a new structured Remotion video workspace. mode=fromSample needs NO template: AI analyses the sample/ video and builds from scratch in its style; mode=template uses templateKind.  (codes/, outputs/, sample/ style-reference, assets/ logo+images to use, scripts/, audio/, .mcp.json, AGENTS.md, README.md). Defaults to a clean blank project.", [
                 "projectName": .object(["type": .string("string")]),
                 "destinationPath": .object(["type": .string("string")]),
-                "templateKind": .object(["type": .string("string")]),
+                "mode": .object(["type": .string("string"), "description": .string("template (default, use templateKind) or fromSample (NO template: AI analyses sample/ video and builds scenes from scratch in that style)")]),
+                "templateMode": .object(["type": .string("string"), "description": .string("Alias of mode")]),
+                "templateKind": .object(["type": .string("string"), "description": .string("blank or seo_promo; only in template mode, optional")]),
+                "samplePath": .object(["type": .string("string"), "description": .string("Optional path to sample video file, copied into sample/ at creation (fromSample mode)")]),
                 "aspectPreset": .object(["type": .string("string")]),
                 "width": .object(["type": .string("number")]),
                 "height": .object(["type": .string("number")]),

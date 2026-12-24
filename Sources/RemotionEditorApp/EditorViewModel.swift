@@ -448,7 +448,9 @@ public final class EditorViewModel: ObservableObject {
         languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)],
         scriptSource: ScriptSource? = nil,
         sfxEnabled: Bool = true,
-        userScript: String = ""
+        userScript: String = "",
+        templateMode: TemplateMode = .template,
+        sampleFileURL: URL? = nil
     ) throws {
         let created = try store.createStructuredProject(
             templateURL: Self.defaultTemplateURL,
@@ -471,7 +473,9 @@ public final class EditorViewModel: ObservableObject {
             languages: languages,
             scriptSource: scriptSource,
             sfxEnabled: sfxEnabled,
-            userScript: userScript
+            userScript: userScript,
+            templateMode: templateMode,
+            sampleFileURL: sampleFileURL
         )
         self.projectRootDirectory = rootURL
         self.projectDirectory = rootURL.appendingPathComponent("codes")

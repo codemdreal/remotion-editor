@@ -54,6 +54,7 @@ Project states: `scriptReady → waitingForAudio → audioSynced → rendering �
   - `voiceover-script-with-timestamps.txt` (`[MM:SS - MM:SS]` aligned to target duration)
   - `voiceover-script-clean.txt` (pure spoken text without timestamps for external TTS/voiceover tools)
   - Supports major world languages including **Bangla (`বাংলা`)** with customizable percentage ratios.
+- **Start From**: a template, OR **From my sample video (no template)** — give a new sample video and the AI analyses it (style, motion, layout, pacing) and builds scenes/code from scratch in that style, with your `assets/` logo/branding replacing the sample's. Sample file can be chosen at creation or dropped in `sample/` later.
 - **Reusable Templates**: Save any completed project as a reusable template for future videos.
 - **Built-in MCP Server (`remotion-editor-mcp`)**: Lets AI agents create projects, manage scenes, sync audio, rebuild previews, and render MP4s.
 
@@ -149,7 +150,7 @@ sent by the MCP client as the `X-Remotion-Token` header.
 MIT — see [LICENSE](LICENSE).
 
 ### 2. Available MCP Tools
-- `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/` (style reference), `assets/` (logo/images to use), `scripts/`, `audio/`, `.mcp.json`, `AGENTS.md`, and `README.md`. Accepts `scriptSource` (`user`/`ai`), `topic` (**required when `scriptSource` is `ai`** — what the generated script is about), optional `scriptNotes` (angle/audience), `userScript`, and `sfxEnabled`.
+- `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/` (style reference), `assets/` (logo/images to use), `scripts/`, `audio/`, `.mcp.json`, `AGENTS.md`, and `README.md`. Accepts `mode` (`template` default, or `fromSample` = no template, analyse `sample/` and build from scratch; optional `samplePath` copies the sample video in), `scriptSource` (`user`/`ai`), `topic` (**required when `scriptSource` is `ai`** — what the generated script is about), optional `scriptNotes` (angle/audience), `userScript`, and `sfxEnabled`.
 - `open_project` — Opens an existing project root or `codes/` directory.
 - `get_project_state` — Flow state, script source, SFX setting, `canRender`, audio folder, plus full project JSON.
 - `set_script` / `get_script` — Save/read the editable clean script; timestamps regenerate; editing after sync requires re-sync.

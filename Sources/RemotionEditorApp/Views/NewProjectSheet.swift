@@ -1,6 +1,7 @@
 import SwiftUI
 import SharedCore
 import AppKit
+import UniformTypeIdentifiers
 
 public struct NewProjectSheet: View {
     @ObservedObject var viewModel: EditorViewModel
@@ -8,7 +9,10 @@ public struct NewProjectSheet: View {
 
     @State private var projectName: String = "video-2"
     @State private var parentFolder: URL = AppPaths.defaultProjectsURL
-    @State private var selectedTemplatePath: String = EditorViewModel.blankTemplateURL.path
+    /// "__from_sample__" = no template, build from my sample video.
+    @State private var selectedTemplatePath: String = "__from_sample__"
+    @State private var sampleFileURL: URL?
+    private var fromSample: Bool { selectedTemplatePath == "__from_sample__" }
     @State private var aspectPreset: VideoAspectPreset = .vertical720
     @State private var customWidth: Int = 720
     @State private var customHeight: Int = 1280
@@ -48,9 +52,24 @@ public struct NewProjectSheet: View {
                 Section("Project & Location") {
                     TextField("Project Name", text: $projectName)
 
-                    Picker("Template", selection: $selectedTemplatePath) {
+                    Picker("Start From", selection: $selectedTemplatePath) {
+                        Text("From my sample video (no template)").tag("__from_sample__")
                         ForEach(viewModel.availableTemplates) { tpl in
                             Text(tpl.name).tag(tpl.path)
+                        }
+                    }
+                    if fromSample {
+                        Text("No template scenes. AI first analyses your sample video (style, motion, layout, pacing), then builds the video from scratch in that style. Your logo/assets from assets/ replace the sample branding.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Text(sampleFileURL?.lastPathComponent ?? "Sample video: add now or later in sample/")
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button(sampleFileURL == nil ? "Choose Sample..." : "Change...") { chooseSampleFile() }
+                                .controlSize(.small)
+                            if sampleFileURL != nil {
+                                Button("Clear") { sampleFileURL = nil }.controlSize(.small)
+                            }
                         }
                     }
 
@@ -238,7 +257,9 @@ public struct NewProjectSheet: View {
                         Text("├── outputs/     (Rendered MP4 exports)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
-                        Text("├── sample/      (Reference video — style comes from here)")
+                        Text(fromSample ? "├── sample/      (YOUR sample video — AI analyses this, builds in its style)" : "├── sample/      (Reference video — style comes from here)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(fromSample ? .green : .secondary)
                         Text("├── assets/      (Your logo/images/clips — used in video)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
@@ -284,8 +305,8 @@ public struct NewProjectSheet: View {
         .frame(width: 620, height: 740)
         .onAppear {
             viewModel.refreshTemplates()
-            if !viewModel.availableTemplates.contains(where: { $0.path == selectedTemplatePath }) {
-                selectedTemplatePath = viewModel.availableTemplates.first?.path ?? EditorViewModel.blankTemplateURL.path
+            if !fromSample && !viewModel.availableTemplates.contains(where: { $0.path == selectedTemplatePath }) {
+                selectedTemplatePath = "__from_sample__"
             }
             suggestUniqueProjectName()
         }
@@ -353,6 +374,15 @@ public struct NewProjectSheet: View {
         projectName = "video-\(idx)"
     }
 
+    private func chooseSampleFile() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.movie, .video, .mpeg4Movie, .quickTimeMovie]
+        if panel.runModal() == .OK { sampleFileURL = panel.url }
+    }
+
     private func chooseParentFolder() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -366,9 +396,9 @@ public struct NewProjectSheet: View {
 
     private func createProject() {
         let rootURL = parentFolder.appendingPathComponent(sanitizedName)
-        let chosenTpl = viewModel.availableTemplates.first(where: { $0.path == selectedTemplatePath })
+        let chosenTpl = fromSample ? nil : viewModel.availableTemplates.first(where: { $0.path == selectedTemplatePath })
         let isBlank = chosenTpl?.isBlankStarter ?? true
-        let customURL = isBlank ? nil : URL(fileURLWithPath: selectedTemplatePath)
+        let customURL = (fromSample || isBlank) ? nil : URL(fileURLWithPath: selectedTemplatePath)
         let kind: ProjectTemplateKind = isBlank ? .blank : (chosenTpl?.name == "SaasPromoTemplate" ? .seoPromo : .blank)
 
         do {
@@ -391,7 +421,9 @@ public struct NewProjectSheet: View {
                 languages: selectedLanguages,
                 scriptSource: scriptSource,
                 sfxEnabled: sfxEnabled,
-                userScript: userScript
+                userScript: userScript,
+                templateMode: fromSample ? .fromSample : .template,
+                sampleFileURL: fromSample ? sampleFileURL : nil
             )
             if openInAntigravityAfterCreate {
                 viewModel.openInAntigravityIDE()

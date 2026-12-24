@@ -171,7 +171,7 @@ public final class ProjectStore {
         let fm = FileManager.default
         var list: [CustomTemplateInfo] = [
             CustomTemplateInfo(
-                name: "Blank Project (Empty Timeline — Uses Your Sample Folder)",
+                name: "Blank Project (Empty Timeline)",
                 path: templatesRoot.appendingPathComponent("BlankVideoTemplate").path,
                 isBlankStarter: true
             )
@@ -244,14 +244,21 @@ public final class ProjectStore {
         languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)],
         scriptSource: ScriptSource? = nil,
         sfxEnabled: Bool = true,
-        userScript: String = ""
+        userScript: String = "",
+        templateMode: TemplateMode = .template,
+        sampleFileURL: URL? = nil
     ) throws -> RemotionProject {
         let resolvedSourceForValidation = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
         if let topicError = CompositionSettings.topicValidationError(source: resolvedSourceForValidation, topic: scriptTopic) {
             throw ProjectStoreError.topicRequired(topicError)
         }
         let fm = FileManager.default
-        let sourceTemplate = customTemplateURL ?? (templateKind == .blank ? (blankTemplateURL ?? templateURL) : templateURL)
+        let fromSample = templateMode == .fromSample
+        // Sample mode: no template scenes/code — only the minimal blank
+        // player host so preview/render plumbing exists; AI builds scenes
+        // from scratch after analysing sample/.
+        let sourceTemplate = fromSample ? (blankTemplateURL ?? templateURL)
+            : (customTemplateURL ?? (templateKind == .blank ? (blankTemplateURL ?? templateURL) : templateURL))
         guard fm.fileExists(atPath: sourceTemplate.path) else {
             throw ProjectStoreError.templateNotFound(sourceTemplate.path)
         }
@@ -284,13 +291,13 @@ public final class ProjectStore {
         }
 
         // For clean blank projects, remove any sample voiceover from public/
-        if templateKind == .blank && customTemplateURL == nil {
+        if fromSample || (templateKind == .blank && customTemplateURL == nil) {
             let sampleVoice = codesURL.appendingPathComponent("public/voiceover.wav")
             try? fm.removeItem(at: sampleVoice)
         }
 
         var project: RemotionProject
-        if templateKind == .seoPromo || customTemplateURL != nil {
+        if !fromSample && (templateKind == .seoPromo || customTemplateURL != nil) {
             let existingManifest = codesURL.appendingPathComponent(Self.manifestFilename)
             if fm.fileExists(atPath: existingManifest.path) {
                 project = try load(from: codesURL)
@@ -326,6 +333,16 @@ public final class ProjectStore {
         let hasScript = resolvedScriptSource == .aiGenerated
             || !userScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         project.composition.flowState = hasScript ? .waitingForAudio : .scriptReady
+        project.composition.templateMode = templateMode
+        project.composition.templateName = fromSample ? nil : sourceTemplate.lastPathComponent
+        if fromSample { project.scenes = [] }
+        if let sampleFileURL, fm.fileExists(atPath: sampleFileURL.path) {
+            let dest = sampleURL.appendingPathComponent(sampleFileURL.lastPathComponent)
+            if sampleFileURL.standardizedFileURL != dest.standardizedFileURL {
+                try? fm.removeItem(at: dest)
+                try fm.copyItem(at: sampleFileURL, to: dest)
+            }
+        }
         if !brandName.isEmpty { project.composition.brandName = brandName }
         if !websiteUrl.isEmpty { project.composition.websiteUrl = websiteUrl }
         if !ctaText.isEmpty { project.composition.ctaText = ctaText }
@@ -384,6 +401,7 @@ public final class ProjectStore {
         - **Script Source**: \(resolvedScriptSource.displayName) (editable in the app / `scripts/`)
         \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Topic**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")
         - **SFX**: \(sfxEnabled ? "On (Whoosh one-third volume, Tick, Sting — never Pop)" : "Off")
+        - **Start Mode**: \(fromSample ? "From my sample video (no template) — AI analyses `sample/` and builds scenes from scratch in that style" : "Template: \(sourceTemplate.lastPathComponent)")
         - **State**: \(project.composition.effectiveFlowState.displayName) — audio is the master clock
         - **Brand**: \(project.composition.brandName) (\(project.composition.websiteUrl))
 
@@ -404,6 +422,15 @@ public final class ProjectStore {
         try readme.write(to: rootURL.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
 
         // Write AGENTS.md so Antigravity IDE automatically follows project specs, language mix, scripts, sample isolation, and MCP workflow
+        let sampleModeSection = fromSample ? """
+        ## NO TEMPLATE — Build From the Sample Video (MANDATORY, DO THIS FIRST)
+        This project was created in **fromSample** mode: there is deliberately NO template and no pre-made scenes. Do NOT fall back to any built-in template scenes.
+        1. **FIRST analyse the sample video in `sample/`** (`\(sampleURL.path)`, `list_sample` MCP tool): extract/watch frames and note its style, motion, layout, pacing, typography, colours, transitions and scene structure.
+        2. Then **build the scenes and code from scratch** in `codes/src/scenes/` in that analysed style, matched to the script beats and target duration.
+        3. If `sample/` is still empty, ask the user to drop their sample video there before building scenes — do not invent a style from a template.
+        4. Assets still come from `assets/` (below): your logo/branding replaces the sample's. Script -> audio -> sync order and the render gate are unchanged.
+
+        """ : ""
         let agentsMd = """
         # AGENTS.md — \(projectName)
 
@@ -411,7 +438,7 @@ public final class ProjectStore {
         Before writing or modifying any video code in this workspace, you MUST read and follow:
         - Remotion best practices: follow the official Remotion documentation for compositions, sequences, and rendering.
 
-        ## Sample vs Assets (MANDATORY — BOTH rules together, read before building any scene)
+        \(sampleModeSection)## Sample vs Assets (MANDATORY — BOTH rules together, read before building any scene)
         These two rules apply AT THE SAME TIME — never one instead of the other:
         1. **STYLE comes from the sample video** (`sample/`, `\(sampleURL.path)`): follow its style, motion, layout, typography and pacing closely. Do NOT forget or drop the sample style just because assets are provided — the finished video must look and move like the sample.
         2. **ASSETS come from `assets/`** (`\(assetsURL.path)`): FIRST check `assets/` with the `list_assets` MCP tool. **If assets exist there, you MUST use those exact files in the video** — the user's logo, images and clips. Do not substitute stock, AI-generated or sample media for an asset the user provided.

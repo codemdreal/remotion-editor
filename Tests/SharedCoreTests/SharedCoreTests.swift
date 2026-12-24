@@ -228,4 +228,44 @@ extension SharedCoreTests {
         XCTAssertTrue(scripts.withTimestamps.contains("# Angle / Notes: For Bangladeshi SMEs"))
         XCTAssertTrue(scripts.cleanWithoutTimestamps.contains("WhatsApp automation"))
     }
+
+    func testTemplateModeRoundTripBothModes() throws {
+        for mode in TemplateMode.allCases {
+            var project = RemotionProject(projectName: "Mode")
+            project.composition.templateMode = mode
+            project.composition.templateName = mode == .template ? "SaasPromoTemplate" : nil
+            let decoded = try JSONDecoder().decode(RemotionProject.self, from: JSONEncoder().encode(project))
+            XCTAssertEqual(decoded.composition.effectiveTemplateMode, mode)
+            XCTAssertEqual(decoded.composition.templateName, project.composition.templateName)
+        }
+        // Legacy manifest without templateMode = template project.
+        let legacy = try JSONDecoder().decode(CompositionSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(legacy.effectiveTemplateMode, .template)
+        XCTAssertNil(legacy.templateName)
+    }
+
+    func testFromSampleScaffoldNoTemplateScenes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sample-mode-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Minimal fake blank template (player host only).
+        let tpl = root.appendingPathComponent("tpl")
+        try FileManager.default.createDirectory(at: tpl.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try "{}".write(to: tpl.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+        let sample = root.appendingPathComponent("ref.mp4")
+        try Data("video".utf8).write(to: sample)
+        let projRoot = root.appendingPathComponent("proj")
+        let project = try ProjectStore().createStructuredProject(
+            templateURL: tpl, blankTemplateURL: tpl, rootURL: projRoot,
+            projectName: "FromSample", templateKind: .seoPromo,
+            width: 720, height: 1280, fps: 60, brandName: "B",
+            websiteUrl: "x.com", ctaText: "Go", ratioLabel: "9:16",
+            templateMode: .fromSample, sampleFileURL: sample)
+        XCTAssertEqual(project.composition.effectiveTemplateMode, .fromSample)
+        XCTAssertNil(project.composition.templateName)
+        XCTAssertTrue(project.scenes.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: projRoot.appendingPathComponent("sample/ref.mp4").path))
+        let agents = try String(contentsOf: projRoot.appendingPathComponent("AGENTS.md"), encoding: .utf8)
+        XCTAssertTrue(agents.contains("NO TEMPLATE"))
+        XCTAssertTrue(agents.contains("FIRST analyse the sample video"))
+    }
 }
