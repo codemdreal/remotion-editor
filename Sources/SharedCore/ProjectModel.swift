@@ -603,6 +603,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var lightBgColor: String
     public var autoWriteScript: Bool?
     public var scriptTopic: String?
+    /// Optional angle/notes for the generated script (audience, offer, must-say points).
+    public var scriptNotes: String?
     public var languages: [LanguageAllocation]?
     public var scriptSource: ScriptSource?
     public var sfxEnabled: Bool?
@@ -625,6 +627,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         lightBgColor: String = "#F8FAFC",
         autoWriteScript: Bool? = false,
         scriptTopic: String? = nil,
+        scriptNotes: String? = nil,
         languages: [LanguageAllocation]? = nil,
         scriptSource: ScriptSource? = nil,
         sfxEnabled: Bool? = nil,
@@ -645,6 +648,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.lightBgColor = lightBgColor
         self.autoWriteScript = autoWriteScript
         self.scriptTopic = scriptTopic
+        self.scriptNotes = scriptNotes
         self.languages = languages
         self.scriptSource = scriptSource
         self.sfxEnabled = sfxEnabled
@@ -668,6 +672,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.lightBgColor = (try? c.decodeIfPresent(String.self, forKey: .lightBgColor)) ?? "#F8FAFC"
         self.autoWriteScript = try? c.decodeIfPresent(Bool.self, forKey: .autoWriteScript)
         self.scriptTopic = try? c.decodeIfPresent(String.self, forKey: .scriptTopic)
+        self.scriptNotes = try? c.decodeIfPresent(String.self, forKey: .scriptNotes)
         self.languages = try? c.decodeIfPresent([LanguageAllocation].self, forKey: .languages)
         self.scriptSource = try? c.decodeIfPresent(ScriptSource.self, forKey: .scriptSource)
         self.sfxEnabled = try? c.decodeIfPresent(Bool.self, forKey: .sfxEnabled)
@@ -683,6 +688,18 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         scriptSource ?? ((autoWriteScript ?? false) ? .aiGenerated : .userProvided)
     }
     public var effectiveSfxEnabled: Bool { sfxEnabled ?? true }
+    /// Trimmed topic, nil when blank.
+    public var effectiveScriptTopic: String? {
+        let t = (scriptTopic ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+    /// "Generate script for me" needs a topic — what should the script be about?
+    public static func topicValidationError(source: ScriptSource, topic: String) -> String? {
+        if source == .aiGenerated && topic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "Topic is required when \"Generate script for me\" is selected — what should the script be about?"
+        }
+        return nil
+    }
 }
 
 public struct RemotionProject: Codable, Equatable, Sendable {

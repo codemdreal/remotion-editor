@@ -8,6 +8,13 @@ what breaks sync, so the editor enforces this order:
 
 1. **New project settings first** — script source (you provide it, or the app
    generates it with timestamps), SFX on/off, duration, languages, brand.
+   Choosing **"Generate script for me"** requires a **Topic** (what the script
+   is about) and accepts optional angle/notes; the topic is saved in the
+   project, shown in the header and script view, and written into the
+   generated `AGENTS.md` so an AI agent generates the script on that topic.
+   The generated `AGENTS.md` also mandates: **if files exist in `assets/`,
+   the AI must use those exact assets in the video**; `sample/` is style
+   reference only.
    This stage is script only; no video timing is final.
 2. **Edit the script** in the app (Script button). The clean version is the
    source of truth; saving regenerates the timestamped version in `scripts/`.
@@ -135,7 +142,7 @@ sent by the MCP client as the `X-Remotion-Token` header.
 MIT — see [LICENSE](LICENSE).
 
 ### 2. Available MCP Tools
-- `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/` (style reference), `assets/` (logo/images to use), `scripts/`, `audio/`, `.mcp.json`, `AGENTS.md`, and `README.md`. Accepts `scriptSource` (`user`/`ai`), `userScript`, and `sfxEnabled`.
+- `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/` (style reference), `assets/` (logo/images to use), `scripts/`, `audio/`, `.mcp.json`, `AGENTS.md`, and `README.md`. Accepts `scriptSource` (`user`/`ai`), `topic` (**required when `scriptSource` is `ai`** — what the generated script is about), optional `scriptNotes` (angle/audience), `userScript`, and `sfxEnabled`.
 - `open_project` — Opens an existing project root or `codes/` directory.
 - `get_project_state` — Flow state, script source, SFX setting, `canRender`, audio folder, plus full project JSON.
 - `set_script` / `get_script` — Save/read the editable clean script; timestamps regenerate; editing after sync requires re-sync.

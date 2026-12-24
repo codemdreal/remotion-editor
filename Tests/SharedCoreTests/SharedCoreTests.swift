@@ -196,4 +196,36 @@ extension SharedCoreTests {
         XCTAssertEqual(ProjectAssets.syncAssetsToPublic(rootURL: root, codesURL: codes), [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: synced.path))
     }
+
+    func testTopicRequiredForGeneratedScript() {
+        XCTAssertNotNil(CompositionSettings.topicValidationError(source: .aiGenerated, topic: ""))
+        XCTAssertNotNil(CompositionSettings.topicValidationError(source: .aiGenerated, topic: "   "))
+        XCTAssertNil(CompositionSettings.topicValidationError(source: .aiGenerated, topic: "SME CUBE Eid offer"))
+        XCTAssertNil(CompositionSettings.topicValidationError(source: .userProvided, topic: ""))
+    }
+
+    func testTopicAndNotesRoundTrip() throws {
+        var project = RemotionProject(projectName: "Topic")
+        project.composition.scriptTopic = "  DIGI5 automation for UK agencies  "
+        project.composition.scriptNotes = "Angle: save 10 hours/week"
+        let data = try JSONEncoder().encode(project)
+        let decoded = try JSONDecoder().decode(RemotionProject.self, from: data)
+        XCTAssertEqual(decoded.composition.scriptNotes, "Angle: save 10 hours/week")
+        XCTAssertEqual(decoded.composition.effectiveScriptTopic, "DIGI5 automation for UK agencies")
+        // Legacy manifest without the fields still decodes.
+        let legacy = try JSONDecoder().decode(CompositionSettings.self, from: Data("{}".utf8))
+        XCTAssertNil(legacy.effectiveScriptTopic)
+        XCTAssertNil(legacy.scriptNotes)
+    }
+
+    func testGeneratedScriptUsesTopicAndNotes() {
+        let scripts = ScriptGenerator().generate(
+            projectName: "P", brandName: "DIGI5", websiteUrl: "digi5.net", ctaText: "Start",
+            topic: "WhatsApp automation", notes: "For Bangladeshi SMEs",
+            targetDurationSeconds: 45,
+            languages: [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)])
+        XCTAssertTrue(scripts.withTimestamps.contains("# Topic: WhatsApp automation"))
+        XCTAssertTrue(scripts.withTimestamps.contains("# Angle / Notes: For Bangladeshi SMEs"))
+        XCTAssertTrue(scripts.cleanWithoutTimestamps.contains("WhatsApp automation"))
+    }
 }

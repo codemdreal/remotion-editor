@@ -132,7 +132,8 @@ final class MCPHandler {
                 let scriptSource = ScriptSource(rawValue: args["scriptSource"]?.stringValue ?? "")
                     ?? ((args["autoWriteScript"]?.boolValue ?? false) ? .aiGenerated : .userProvided)
                 let autoWriteScript = scriptSource == .aiGenerated
-                let scriptTopic = args["scriptTopic"]?.stringValue ?? ""
+                let scriptTopic = args["topic"]?.stringValue ?? args["scriptTopic"]?.stringValue ?? ""
+                let scriptNotes = args["scriptNotes"]?.stringValue ?? args["notes"]?.stringValue ?? ""
                 let sfxEnabled = args["sfxEnabled"]?.boolValue ?? true
                 let userScript = args["userScript"]?.stringValue ?? ""
 
@@ -171,6 +172,7 @@ final class MCPHandler {
                     ratioLabel: preset.ratioLabel,
                     autoWriteScript: autoWriteScript,
                     scriptTopic: scriptTopic,
+                    scriptNotes: scriptNotes,
                     languages: langAllocs,
                     scriptSource: scriptSource,
                     sfxEnabled: sfxEnabled,
@@ -179,7 +181,7 @@ final class MCPHandler {
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue), SFX: \(sfxEnabled ? "on" : "off"). Folders: sample/ = style reference only (never ship its branding), assets/ = your logo/images/clips to USE (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders: sample/ = style reference only (never ship its branding), assets/ = your logo/images/clips to USE (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -199,7 +201,7 @@ final class MCPHandler {
                 let data = try JSONEncoder().encode(proj)
                 let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
                 let root = store.resolveDirectories(from: url).rootURL
-                return textResult("flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
+                return textResult("topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
 
             case "update_brand_props":
                 guard let url = await resolveProjectURL(args) else {
@@ -599,7 +601,9 @@ final class MCPHandler {
                 "websiteUrl": .object(["type": .string("string")]),
                 "ctaText": .object(["type": .string("string")]),
                 "autoWriteScript": .object(["type": .string("boolean")]),
-                "scriptTopic": .object(["type": .string("string")]),
+                "topic": .object(["type": .string("string"), "description": .string("REQUIRED when scriptSource=ai: what the generated script is about")]),
+                "scriptTopic": .object(["type": .string("string"), "description": .string("Alias of topic")]),
+                "scriptNotes": .object(["type": .string("string"), "description": .string("Optional angle/notes for the generated script")]),
                 "scriptSource": .object(["type": .string("string"), "description": .string("user = user provides script, ai = generate with timestamps")]),
                 "sfxEnabled": .object(["type": .string("boolean")]),
                 "userScript": .object(["type": .string("string")]),

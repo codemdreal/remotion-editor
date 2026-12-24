@@ -43,6 +43,13 @@ public struct WorkspaceView: View {
                     Text(viewModel.project.projectName)
                         .font(.headline)
                     FlowStatePill(state: viewModel.flowState)
+                    if let topic = viewModel.project.composition.effectiveScriptTopic {
+                        Label(topic, systemImage: "text.quote")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .help("Script topic")
+                    }
                 }
 
                 Spacer()

@@ -14,6 +14,7 @@ public final class ScriptGenerator {
         websiteUrl: String,
         ctaText: String,
         topic: String,
+        notes: String = "",
         targetDurationSeconds: Int,
         languages: [LanguageAllocation]
     ) -> GeneratedScripts {
@@ -58,6 +59,8 @@ public final class ScriptGenerator {
         timedLines.append("# Target Duration: \(totalSec)s | Brand: \(brandName) (\(websiteUrl))")
         timedLines.append("# Languages: \(activeLangs.map { "\($0.name) (\($0.ratioPercent)%)" }.joined(separator: ", "))")
         timedLines.append("# Topic: \(subject)")
+        let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedNotes.isEmpty { timedLines.append("# Angle / Notes: \(trimmedNotes)") }
         timedLines.append("")
 
         var cleanLines: [String] = []

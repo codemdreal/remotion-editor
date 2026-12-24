@@ -24,6 +24,7 @@ public struct NewProjectSheet: View {
     @State private var sfxEnabled: Bool = true
     @State private var userScript: String = ""
     @State private var scriptTopic: String = ""
+    @State private var scriptNotes: String = ""
     private var autoWriteScript: Bool { scriptSource == .aiGenerated }
     @State private var selectedLanguages: [LanguageAllocation] = [
         LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)
@@ -123,8 +124,14 @@ public struct NewProjectSheet: View {
                     .pickerStyle(.radioGroup)
 
                     if scriptSource == .aiGenerated {
-                        TextField("Script Topic / Product Offer (optional)", text: $scriptTopic)
-                        Text("A timestamped + clean script is generated. You can edit it in the app before making audio.")
+                        TextField("Topic — what is the script about? (required)", text: $scriptTopic)
+                        TextField("Angle / notes (optional: audience, offer, must-say points)", text: $scriptNotes)
+                        if let topicError = CompositionSettings.topicValidationError(source: scriptSource, topic: scriptTopic) {
+                            Label(topicError, systemImage: "exclamationmark.circle")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                        Text("A timestamped + clean script is generated on this topic. You can edit it in the app before making audio.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -270,7 +277,7 @@ public struct NewProjectSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.green)
-                .disabled(sanitizedName.isEmpty)
+                .disabled(sanitizedName.isEmpty || CompositionSettings.topicValidationError(source: scriptSource, topic: scriptTopic) != nil)
             }
         }
         .padding(20)
@@ -380,6 +387,7 @@ public struct NewProjectSheet: View {
                 ratioLabel: useCustomResolution ? "Custom" : aspectPreset.ratioLabel,
                 autoWriteScript: autoWriteScript,
                 scriptTopic: scriptTopic,
+                scriptNotes: scriptNotes,
                 languages: selectedLanguages,
                 scriptSource: scriptSource,
                 sfxEnabled: sfxEnabled,

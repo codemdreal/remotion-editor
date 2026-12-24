@@ -20,6 +20,12 @@ public struct ScriptEditorView: View {
                 Button("Close") { dismiss() }
             }
 
+            if let topic = viewModel.project.composition.effectiveScriptTopic {
+                Label("Topic: \(topic)", systemImage: "text.quote")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
             Picker("Version", selection: $showTimed) {
                 Text("Clean (editable)").tag(false)
                 Text("With Timestamps").tag(true)

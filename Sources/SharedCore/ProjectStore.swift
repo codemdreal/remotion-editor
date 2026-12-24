@@ -4,12 +4,14 @@ public enum ProjectStoreError: Error, LocalizedError {
     case directoryNotFound(String)
     case invalidManifest(String)
     case templateNotFound(String)
+    case topicRequired(String)
 
     public var errorDescription: String? {
         switch self {
         case .directoryNotFound(let path): return "Project directory not found: \(path)"
         case .invalidManifest(let msg): return "Invalid project manifest: \(msg)"
         case .templateNotFound(let path): return "Template not found: \(path)"
+        case .topicRequired(let msg): return msg
         }
     }
 }
@@ -238,11 +240,16 @@ public final class ProjectStore {
         ratioLabel: String,
         autoWriteScript: Bool = false,
         scriptTopic: String = "",
+        scriptNotes: String = "",
         languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)],
         scriptSource: ScriptSource? = nil,
         sfxEnabled: Bool = true,
         userScript: String = ""
     ) throws -> RemotionProject {
+        let resolvedSourceForValidation = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
+        if let topicError = CompositionSettings.topicValidationError(source: resolvedSourceForValidation, topic: scriptTopic) {
+            throw ProjectStoreError.topicRequired(topicError)
+        }
         let fm = FileManager.default
         let sourceTemplate = customTemplateURL ?? (templateKind == .blank ? (blankTemplateURL ?? templateURL) : templateURL)
         guard fm.fileExists(atPath: sourceTemplate.path) else {
@@ -310,7 +317,8 @@ public final class ProjectStore {
         project.composition.targetDurationSeconds = targetDurationSeconds
         let resolvedScriptSource = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
         project.composition.autoWriteScript = resolvedScriptSource == .aiGenerated
-        project.composition.scriptTopic = scriptTopic
+        project.composition.scriptTopic = scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines)
+        project.composition.scriptNotes = scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines)
         project.composition.languages = activeLangs
         project.composition.scriptSource = resolvedScriptSource
         project.composition.sfxEnabled = sfxEnabled
@@ -335,6 +343,7 @@ public final class ProjectStore {
                 websiteUrl: project.composition.websiteUrl,
                 ctaText: project.composition.ctaText,
                 topic: scriptTopic,
+                notes: scriptNotes,
                 targetDurationSeconds: targetDurationSeconds,
                 languages: activeLangs
             )
@@ -373,6 +382,7 @@ public final class ProjectStore {
         - **Target Video Length**: \(targetDurationSeconds)s (\(targetDurationSeconds * fps) frames)
         - **Languages**: \(langSummary)
         - **Script Source**: \(resolvedScriptSource.displayName) (editable in the app / `scripts/`)
+        \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Topic**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")
         - **SFX**: \(sfxEnabled ? "On (Whoosh one-third volume, Tick, Sting — never Pop)" : "Off")
         - **State**: \(project.composition.effectiveFlowState.displayName) — audio is the master clock
         - **Brand**: \(project.composition.brandName) (\(project.composition.websiteUrl))
@@ -401,9 +411,10 @@ public final class ProjectStore {
         Before writing or modifying any video code in this workspace, you MUST read and follow:
         - Remotion best practices: follow the official Remotion documentation for compositions, sequences, and rendering.
 
-        ## Sample vs Assets (MANDATORY)
+        ## Sample vs Assets (MANDATORY — read before building any scene)
+        - **FIRST, check `assets/` (`\(assetsURL.path)`) with the `list_assets` MCP tool. If assets exist there, you MUST use those exact files in the video** — the user's logo, images and clips. Do not substitute stock, AI-generated or sample media for an asset the user provided.
+        - `assets/logo.svg`/`logo.png` is the user's own logo and REPLACES the sample logo everywhere; composition `logoPath` points to it. Never AI-draw, redraw or recolor a logo.
         - `sample/` (`\(sampleURL.path)`) = STYLE REFERENCE ONLY: follow its pacing, typography, motion, layout. **NEVER ship its branding** — if the sample shows another logo/brand, do NOT use it.
-        - `assets/` (`\(assetsURL.path)`) = files to USE in the video, exactly as given. `assets/logo.svg`/`logo.png` is the user's own logo and REPLACES the sample logo everywhere; composition `logoPath` points to it. Never AI-draw or redraw a logo.
         - Use other assets (images/clips) via `staticFile("assets/<name>")`; they sync to `codes/public/assets/` on rebuild (`list_assets` MCP tool shows them).
         - **NEVER** copy scenes/themes from `video 1` or any other unrelated project directory.
         - Design every scene in `codes/src/scenes/` freshly to match the sample style and the target duration of **\(targetDurationSeconds) seconds**.
@@ -412,7 +423,7 @@ public final class ProjectStore {
         - **Target Languages & Ratios**: \(langSummary)
         - **All On-Screen Video Texts & Spoken Voiceover Scripts** MUST follow the selected language(s) and ratio above.
         - **Auto-Script Writing**: \(autoWriteScript ? "ENABLED" : "Optional")
-        \(scriptTopic.isEmpty ? "" : "- **Script Topic / Brief**: \(scriptTopic)\n")- When writing or updating scripts for the video:
+        \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Script Topic (generate the script ABOUT this)**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")- When writing or updating scripts for the video:
           1. Write **`\(timedScriptPath.path)`** WITH `[MM:SS - MM:SS]` timestamps matched to the **\(targetDurationSeconds)s** duration and scene cuts.
           2. Write **`\(cleanScriptPath.path)`** WITHOUT timestamps, labels, or stage directions (pure spoken text ready for external TTS/voiceover generation).
 
