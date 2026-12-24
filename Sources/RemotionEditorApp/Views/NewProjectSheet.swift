@@ -143,8 +143,18 @@ public struct NewProjectSheet: View {
                     .pickerStyle(.radioGroup)
 
                     if scriptSource == .aiGenerated {
-                        TextField("Topic — what is the script about? (required)", text: $scriptTopic)
-                        TextField("Angle / notes (optional: audience, offer, must-say points)", text: $scriptNotes)
+                        labeledTextArea(
+                            title: "Topic — what is this video about? (required)",
+                            placeholder: "Write the topic here. Example: How our CRM saves a small business 10 hours a week",
+                            text: $scriptTopic,
+                            minHeight: 90
+                        )
+                        labeledTextArea(
+                            title: "Angle / notes (optional)",
+                            placeholder: "Audience, offer, must-say points...",
+                            text: $scriptNotes,
+                            minHeight: 56
+                        )
                         if let topicError = CompositionSettings.topicValidationError(source: scriptSource, topic: scriptTopic) {
                             Label(topicError, systemImage: "exclamationmark.circle")
                                 .font(.caption)
@@ -154,13 +164,12 @@ public struct NewProjectSheet: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
-                        Text("Paste your script. The app follows it exactly and adds timestamps.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextEditor(text: $userScript)
-                            .font(.body)
-                            .frame(minHeight: 90)
-                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35)))
+                        labeledTextArea(
+                            title: "Your script",
+                            placeholder: "Paste your script here. The app follows it exactly and adds timestamps.",
+                            text: $userScript,
+                            minHeight: 140
+                        )
                     }
 
                     Toggle("Add SFX over my audio (Whoosh / Tick / Sting)", isOn: $sfxEnabled)
@@ -302,7 +311,7 @@ public struct NewProjectSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 620, height: 740)
+        .frame(width: 680, height: 860)
         .onAppear {
             viewModel.refreshTemplates()
             if !fromSample && !viewModel.availableTemplates.contains(where: { $0.path == selectedTemplatePath }) {
@@ -310,6 +319,33 @@ public struct NewProjectSheet: View {
             }
             suggestUniqueProjectName()
         }
+    }
+
+    /// Big, unmissable multi-line writing area with label + placeholder.
+    @ViewBuilder
+    private func labeledTextArea(title: String, placeholder: String, text: Binding<String>, minHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.callout.bold())
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: text)
+                    .font(.body)
+                    .frame(minHeight: minHeight)
+                    .padding(4)
+                if text.wrappedValue.isEmpty {
+                    Text(placeholder)
+                        .font(.body)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 12)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(Color(nsColor: .textBackgroundColor))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.45), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(.vertical, 4)
     }
 
     private var sanitizedName: String {
