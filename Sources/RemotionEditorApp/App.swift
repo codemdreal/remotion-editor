@@ -43,6 +43,12 @@ struct RemotionEditorApp: App {
                 }
                 .keyboardShortcut("o", modifiers: .command)
 
+                Button("Save Project") {
+                    viewModel.saveProject()
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!viewModel.hasOpenProject)
+
                 Divider()
 
                 Button("Close Project") {

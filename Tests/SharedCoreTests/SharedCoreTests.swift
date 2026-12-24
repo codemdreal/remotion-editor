@@ -523,4 +523,25 @@ extension SharedCoreTests {
         XCTAssertEqual(stack.undo()?.snapshot.cleanScript, "old script")
         XCTAssertEqual(stack.redo()?.snapshot.cleanScript, "new script")
     }
+
+    func testSaveStatusLabelsAndDirty() {
+        let t = Date(timeIntervalSince1970: 1_700_000_000) // 22:13:20 UTC
+        XCTAssertTrue(ProjectSaveStatus.unsaved.isDirty)
+        XCTAssertEqual(ProjectSaveStatus.unsaved.label(), "Unsaved changes")
+        XCTAssertNil(ProjectSaveStatus.unsaved.lastSavedAt)
+        let manual = ProjectSaveStatus.saved(at: t, autosave: false)
+        XCTAssertFalse(manual.isDirty)
+        XCTAssertEqual(manual.lastSavedAt, t)
+        XCTAssertEqual(manual.label(timeZone: TimeZone(secondsFromGMT: 0)!), "Saved 22:13:20")
+        XCTAssertEqual(ProjectSaveStatus.saved(at: t, autosave: true)
+            .label(timeZone: TimeZone(secondsFromGMT: 0)!), "Autosaved 22:13:20")
+    }
+
+    func testAudioImportSupportedExtensions() {
+        XCTAssertTrue(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/voice.mp3")))
+        XCTAssertTrue(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/voice.WAV")))
+        XCTAssertTrue(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/voice.m4a")))
+        XCTAssertFalse(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/movie.mp4")))
+        XCTAssertFalse(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/notes.txt")))
+    }
 }

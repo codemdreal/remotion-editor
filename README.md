@@ -2,6 +2,21 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover pause sync tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v1.9.0 — Save, Add Audio, no Sync Audio button
+
+- **Save**: toolbar Save button + Cmd+S (File menu), with a saved/unsaved
+  dot and last-saved time next to the project name. Edits autosave the
+  manifest immediately ("Autosaved HH:mm:ss"); Save also flushes an
+  edited script.
+- **Sync Audio button removed**: a manual sync click could scramble a
+  hand-tuned timeline. Adding audio never retimes scenes; the one first
+  sync still happens automatically while the project is waiting for
+  audio, and Undo can revert it.
+- **Add Audio**: toolbar/sidebar/inspector button (mp3/wav/m4a) or drag
+  an audio file onto the sidebar audio section. The file is copied into
+  the project `audio/` folder (and `codes/public/` for render), gets a
+  waveform track, and each track has Replace and Remove buttons.
+
 ## Audio-First Flow (script → audio → video)
 Audio is the master clock. Making the video first and fitting audio after is
 what breaks sync, so the editor enforces this order:

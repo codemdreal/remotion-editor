@@ -305,6 +305,7 @@ public struct InspectorView: View {
     }
 
     @State private var showAudioImporter = false
+    @State private var replaceAudioTrackId: String?
 
     @ViewBuilder
     private var audioInspector: some View {
@@ -317,13 +318,13 @@ public struct InspectorView: View {
                 Button {
                     showAudioImporter = true
                 } label: {
-                    Label("Add Layer", systemImage: "plus")
+                    Label("Add Audio", systemImage: "plus")
                 }
                 .controlSize(.small)
             }
 
             if viewModel.project.audioTracks.isEmpty {
-                Text("Add one or more voiceover, music, or SFX layers (.wav / .mp3) to mix and sync with your scenes.")
+                Text("Add your generated voiceover or other audio (.mp3 / .wav / .m4a). Files are copied into the project audio/ folder; adding audio never retimes your timeline.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -334,6 +335,15 @@ public struct InspectorView: View {
                                 .font(.subheadline.bold())
                                 .lineLimit(1)
                             Spacer()
+                            Button {
+                                replaceAudioTrackId = track.id
+                                showAudioImporter = true
+                            } label: {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Replace this audio file")
                             Button(role: .destructive) {
                                 viewModel.removeAudioTrack(id: track.id)
                             } label: {
@@ -388,14 +398,6 @@ public struct InspectorView: View {
                     }
                 }
 
-                Button {
-                    viewModel.autoSyncScenesToAudio()
-                } label: {
-                    Label("Auto-Sync Scenes to Selected Layer", systemImage: "wand.and.stars")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
             }
         }
         .fileImporter(
@@ -404,8 +406,9 @@ public struct InspectorView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                viewModel.importAudio(from: url)
+                viewModel.importAudio(from: url, replacingTrackId: replaceAudioTrackId)
             }
+            replaceAudioTrackId = nil
         }
     }
 

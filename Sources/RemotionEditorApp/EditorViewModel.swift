@@ -50,6 +50,14 @@ public final class EditorViewModel: ObservableObject {
     @Published public private(set) var canRedo: Bool = false
     @Published public private(set) var undoActionLabel: String?
     @Published public private(set) var redoActionLabel: String?
+    @Published public private(set) var saveStatus: ProjectSaveStatus = .unsaved
+
+    /// Unsaved = edited script not yet saved, or a failed manifest write.
+    /// Scene/inspector edits autosave immediately (see persistAndNotify).
+    public var hasUnsavedChanges: Bool { scriptDirty || saveStatus.isDirty }
+    public var saveStatusLabel: String {
+        scriptDirty ? "Unsaved changes" : saveStatus.label()
+    }
     /// Session-only undo/redo over manifest+script snapshots (cap 50).
     private var undoStack = UndoStack<EditorSnapshot>(capacity: 50)
     private var lastSeenVoiceoverPath: String?
@@ -295,6 +303,7 @@ public final class EditorViewModel: ObservableObject {
         self.activeSelection = nil
         self.webReloadTick += 1
         self.projectRevision += 1
+        self.saveStatus = .saved(at: Date(), autosave: false)
         self.statusMessage = "Opened \(loaded.projectName)"
         if resolved.rootURL.path != Self.defaultTemplateURL.path && resolved.rootURL.path != Self.blankTemplateURL.path {
             recordRecentProject(name: loaded.projectName, rootURL: resolved.rootURL, width: loaded.composition.width, height: loaded.composition.height)
@@ -328,6 +337,7 @@ public final class EditorViewModel: ObservableObject {
             }
             loadScriptsFromDisk()
             projectRevision += 1
+            saveStatus = .saved(at: Date(), autosave: false)
             recordUndoChange(label: "Edit Script")
             statusMessage = needsResync
                 ? "Script saved. Audio no longer matches — drop new audio in audio/ to re-sync."
@@ -367,6 +377,7 @@ public final class EditorViewModel: ObservableObject {
             selectedSceneId = project.scenes.first?.id
             projectRevision += 1
             recordUndoChange(label: "Sync Scenes to Audio")
+            saveStatus = .saved(at: Date(), autosave: true)
             webReloadTick += 1
             analyzeAllAudioTracks()
             statusMessage = "Audio synced: \(project.scenes.count) scenes retimed to voiceover pauses"
@@ -474,6 +485,7 @@ public final class EditorViewModel: ObservableObject {
         self.currentFrame = min(25, max(0, created.totalDurationFrames - 1))
         self.activeSelection = nil
         self.projectRevision += 1
+        self.saveStatus = .saved(at: Date(), autosave: false)
         self.statusMessage = "Created \(name)"
         analyzeAllAudioTracks()
         resetUndoHistory()
@@ -546,6 +558,7 @@ public final class EditorViewModel: ObservableObject {
         self.webReloadTick += 1
         self.projectRevision += 1
         self.statusMessage = "Created \(name) (\(width)×\(height) • \(created.composition.effectiveDuration.displayLabel) @ \(fps)fps)"
+        self.saveStatus = .saved(at: Date(), autosave: false)
         recordRecentProject(name: name, rootURL: rootURL, width: width, height: height)
         updateTrackedDiskTimestamps(codesURL: rootURL.appendingPathComponent("codes"))
         refreshSampleFiles()
@@ -612,8 +625,34 @@ public final class EditorViewModel: ObservableObject {
             undoStack.silentlyUpdate(to: currentSnapshot)
         }
         guard let dir = projectDirectory else { return }
-        try? store.save(project, to: dir)
+        do {
+            try store.save(project, to: dir)
+            if !scriptDirty { saveStatus = .saved(at: Date(), autosave: true) }
+        } catch {
+            saveStatus = .unsaved
+            statusMessage = "Autosave failed: \(error.localizedDescription) — press Cmd+S to retry"
+        }
         updateTrackedDiskTimestamps(codesURL: dir)
+    }
+
+    /// Explicit Save (toolbar button / Cmd+S): persists manifest +
+    /// scenes and, if edited, the script. Edits already autosave, so
+    /// this mainly flushes the script and confirms with a timestamp.
+    public func saveProject() {
+        guard let dir = projectDirectory else {
+            statusMessage = "No project open to save"
+            return
+        }
+        if scriptDirty { saveScript() }
+        do {
+            try store.save(project, to: dir)
+            updateTrackedDiskTimestamps(codesURL: dir)
+            saveStatus = .saved(at: Date(), autosave: false)
+            statusMessage = "Project saved — \(saveStatus.label())"
+        } catch {
+            saveStatus = .unsaved
+            statusMessage = "Save failed: \(error.localizedDescription)"
+        }
     }
 
     private var currentSnapshot: EditorSnapshot {
@@ -695,6 +734,7 @@ public final class EditorViewModel: ObservableObject {
         projectRevision += 1
         if let dir = projectDirectory {
             try? store.save(project, to: dir)
+            saveStatus = .saved(at: Date(), autosave: true)
             updateTrackedDiskTimestamps(codesURL: dir)
         }
     }
@@ -809,32 +849,71 @@ public final class EditorViewModel: ObservableObject {
         persistAndNotify(action: "Move Scene")
     }
 
-    public func importAudio(from sourceURL: URL) {
+    /// Add Audio (picker or drag-drop): copies the file into the
+    /// project `audio/` folder (master-clock home) and `codes/public/`
+    /// (render/preview), adds a waveform track. Adding audio never
+    /// retimes scenes by itself; while the project is waiting for
+    /// audio, the folder watch performs the one first sync (undoable).
+    /// `replacingTrackId` swaps an existing track's file in place,
+    /// keeping its start offset and volume.
+    public func importAudio(from sourceURL: URL, replacingTrackId: String? = nil) {
         guard let dir = projectDirectory else { return }
+        guard AudioImport.isSupported(sourceURL) else {
+            statusMessage = "Unsupported audio file: \(sourceURL.lastPathComponent) — use mp3, wav or m4a"
+            return
+        }
+        let fm = FileManager.default
         let publicDir = dir.appendingPathComponent("public")
-        try? FileManager.default.createDirectory(at: publicDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: publicDir, withIntermediateDirectories: true)
         let destURL = publicDir.appendingPathComponent(sourceURL.lastPathComponent)
-        if sourceURL != destURL {
-            try? FileManager.default.removeItem(at: destURL)
-            try? FileManager.default.copyItem(at: sourceURL, to: destURL)
+        if let root = projectRootDirectory {
+            let audioDir = store.audioDirectory(rootURL: root)
+            try? fm.createDirectory(at: audioDir, withIntermediateDirectories: true)
+            let audioDest = audioDir.appendingPathComponent(sourceURL.lastPathComponent)
+            if sourceURL.standardizedFileURL != audioDest.standardizedFileURL {
+                try? fm.removeItem(at: audioDest)
+                try? fm.copyItem(at: sourceURL, to: audioDest)
+            }
+        }
+        if sourceURL.standardizedFileURL != destURL.standardizedFileURL {
+            try? fm.removeItem(at: destURL)
+            try? fm.copyItem(at: sourceURL, to: destURL)
         }
 
-        if let analysis = try? analyzer.analyze(url: destURL) {
-            let frames = Int(round(analysis.durationSeconds * Double(project.composition.fps)))
-            let clip = AudioClip(
-                name: sourceURL.lastPathComponent,
-                filePath: sourceURL.lastPathComponent,
-                startFrame: 0,
-                durationFrames: frames,
-                volume: 1.0,
-                detectedPausesSec: analysis.pauseTimestampsSec
-            )
-            project.audioTracks.append(clip)
-            audioWaveforms[clip.id] = analysis.waveformPeaks
-            selectedAudioId = clip.id
-            persistAndNotify(action: "Add Audio Track")
-            statusMessage = "Added voice layer \(clip.name) (\(analysis.pauseTimestampsSec.count) pauses)"
+        guard let analysis = try? analyzer.analyze(url: destURL) else {
+            statusMessage = "Could not read audio file: \(sourceURL.lastPathComponent)"
+            return
         }
+        let frames = Int(round(analysis.durationSeconds * Double(project.composition.fps)))
+        if let replaceId = replacingTrackId,
+           let idx = project.audioTracks.firstIndex(where: { $0.id == replaceId }) {
+            var track = project.audioTracks[idx]
+            track.name = sourceURL.lastPathComponent
+            track.filePath = sourceURL.lastPathComponent
+            track.durationFrames = frames
+            track.detectedPausesSec = analysis.pauseTimestampsSec
+            project.audioTracks[idx] = track
+            audioWaveforms[track.id] = analysis.waveformPeaks
+            selectedAudioId = track.id
+            persistAndNotify(action: "Replace Audio Track")
+            statusMessage = "Replaced audio with \(track.name) (saved in audio/)"
+            return
+        }
+        let clip = AudioClip(
+            name: sourceURL.lastPathComponent,
+            filePath: sourceURL.lastPathComponent,
+            startFrame: 0,
+            durationFrames: frames,
+            volume: 1.0,
+            detectedPausesSec: analysis.pauseTimestampsSec
+        )
+        project.audioTracks.append(clip)
+        audioWaveforms[clip.id] = analysis.waveformPeaks
+        selectedAudioId = clip.id
+        persistAndNotify(action: "Add Audio Track")
+        statusMessage = flowState == .waitingForAudio || flowState == .scriptReady
+            ? "Added \(clip.name) to audio/ — scenes will retime to it once (Undo can revert)"
+            : "Added audio \(clip.name) to audio/ (timeline unchanged)"
     }
 
     public func removeAudioTrack(id: String) {
@@ -859,43 +938,6 @@ public final class EditorViewModel: ObservableObject {
         persistAndNotify(action: "Audio Volume", coalesce: true)
     }
 
-    public func autoSyncScenesToAudio() {
-        // Prefer the audio/ folder voiceover (master clock) when present.
-        if let root = projectRootDirectory,
-           let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) {
-            do {
-                project = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
-                projectRevision += 1
-                recordUndoChange(label: "Sync Scenes to Audio")
-                webReloadTick += 1
-                analyzeAllAudioTracks()
-                statusMessage = "Synced \(project.scenes.count) scenes to voiceover pauses"
-            } catch {
-                statusMessage = "Audio sync failed: \(error.localizedDescription)"
-            }
-            return
-        }
-        let selected = project.audioTracks.first(where: { $0.id == selectedAudioId })
-        guard let audio = selected ?? project.audioTracks.first(where: { $0.kind == .voiceover }) else {
-            statusMessage = "No voiceover yet — drop it in the audio/ folder"
-            return
-        }
-        guard !project.scenes.isEmpty else {
-            statusMessage = "No scenes to sync"
-            return
-        }
-        let fps = max(1, project.composition.fps)
-        project.scenes = SceneRetiming.retime(
-            scenes: project.scenes,
-            pauseTimestampsSec: audio.detectedPausesSec,
-            audioDurationSec: Double(audio.durationFrames) / Double(fps),
-            fps: fps
-        )
-        project.composition.flowState = .audioSynced
-        persistAndNotify(action: "Sync Scenes to Audio")
-        statusMessage = "Synced \(project.scenes.count) scenes to voiceover pauses"
-    }
-
     public func startRender(outputURL: URL, codec: String = "h264") {
         // Single-file render (IPC): format from the file name suffix if any.
         let format = ExportFormat.allCases.first {
@@ -914,7 +956,7 @@ public final class EditorViewModel: ObservableObject {
                                  outputDirectory: URL? = nil, codec: String = "h264") {
         guard let dir = projectDirectory else { return }
         guard flowState.canRender else {
-            statusMessage = "Render locked: finish script, drop voiceover in audio/, sync first"
+            statusMessage = "Render locked: finish script, then Add Audio (voiceover) first"
             return
         }
         let queue = ExportFormat.normalized(formats)
@@ -1068,8 +1110,10 @@ public final class EditorViewModel: ObservableObject {
             }
             return IPCResponse(ok: false, message: "Missing frame")
         case "sync_audio":
-            autoSyncScenesToAudio()
-            return IPCResponse(ok: true, message: statusMessage)
+            // Removed in v1.9.0: a manual sync click could scramble a
+            // hand-tuned timeline. Audio is added via Add Audio; the
+            // first sync happens automatically while waiting for audio.
+            return IPCResponse(ok: false, message: "sync_audio removed — add audio in the app (Add Audio); first sync is automatic while waiting for audio")
         case "render":
             if let outPath = cmd.payload?["outputPath"]?.stringValue {
                 startRender(outputURL: URL(fileURLWithPath: outPath))

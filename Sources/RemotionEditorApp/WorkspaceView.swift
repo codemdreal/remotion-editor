@@ -4,6 +4,7 @@ import SharedCore
 
 public struct WorkspaceView: View {
     @ObservedObject var viewModel: EditorViewModel
+    @State private var showAudioImporter = false
 
     public var body: some View {
         Group {
@@ -22,6 +23,15 @@ public struct WorkspaceView: View {
         }
         .sheet(isPresented: $viewModel.showScriptEditor) {
             ScriptEditorView(viewModel: viewModel)
+        }
+        .fileImporter(
+            isPresented: $showAudioImporter,
+            allowedContentTypes: [.audio, .wav, .mp3, .mpeg4Audio],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.importAudio(from: url)
+            }
         }
     }
 
@@ -54,6 +64,13 @@ public struct WorkspaceView: View {
                     .help(viewModel.redoActionLabel.map { "Redo \($0) (Cmd+Shift+Z)" } ?? "Nothing to redo")
                 }
 
+                Button {
+                    viewModel.saveProject()
+                } label: {
+                    Label("Save", systemImage: "square.and.arrow.down")
+                }
+                .help("Save project (Cmd+S) — manifest, scenes and script")
+
                 HStack(spacing: 8) {
                     Image(systemName: "bolt.circle.fill")
                         .font(.title2)
@@ -61,6 +78,17 @@ public struct WorkspaceView: View {
                     Text(viewModel.project.projectName)
                         .font(.headline)
                     FlowStatePill(state: viewModel.flowState)
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(viewModel.hasUnsavedChanges ? Color.orange : Color.green)
+                            .frame(width: 7, height: 7)
+                        Text(viewModel.saveStatusLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .help(viewModel.hasUnsavedChanges
+                          ? "Unsaved changes — press Cmd+S to save"
+                          : "All changes saved (edits autosave; Cmd+S saves script too)")
                     if let topic = viewModel.project.composition.effectiveScriptTopic {
                         Label(topic, systemImage: "text.quote")
                             .font(.caption)
@@ -106,10 +134,11 @@ public struct WorkspaceView: View {
                 .help("View and edit the voiceover script")
 
                 Button {
-                    viewModel.autoSyncScenesToAudio()
+                    showAudioImporter = true
                 } label: {
-                    Label("Sync Audio", systemImage: "waveform.path")
+                    Label("Add Audio", systemImage: "waveform.badge.plus")
                 }
+                .help("Add generated voiceover/audio (mp3/wav/m4a) — copied into the project audio/ folder")
 
                 Button {
                     // Fresh export: clear any previous run's result, then
@@ -124,7 +153,7 @@ public struct WorkspaceView: View {
                 .disabled(!viewModel.flowState.canRender)
                 .help(viewModel.flowState.canRender
                       ? "Multi-format export: 16:9, 9:16, 1:1, 4:5"
-                      : "Locked until voiceover audio is synced (audio is the master clock)")
+                      : "Locked until voiceover audio is added (audio is the master clock)")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)

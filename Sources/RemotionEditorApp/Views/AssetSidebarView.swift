@@ -8,6 +8,8 @@ public struct AssetSidebarView: View {
     @State private var showSampleImporter = false
     @State private var showAssetImporter = false
     @State private var assetDropTargeted = false
+    @State private var audioDropTargeted = false
+    @State private var replaceAudioTrackId: String?
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -158,7 +160,7 @@ public struct AssetSidebarView: View {
                                     .font(.caption)
                             }
                             .buttonStyle(.plain)
-                            .help("Add Voiceover or Audio Layer (.wav / .mp3)")
+                            .help("Add generated voiceover/audio — copied into audio/. Or drag an audio file here.")
                         }
                         .padding(.horizontal, 12)
 
@@ -166,7 +168,7 @@ public struct AssetSidebarView: View {
                             Button {
                                 showAudioImporter = true
                             } label: {
-                                Label("Add Voice Layer...", systemImage: "waveform.badge.plus")
+                                Label("Add Audio (mp3/wav/m4a)...", systemImage: "waveform.badge.plus")
                                     .font(.caption)
                                     .frame(maxWidth: .infinity)
                             }
@@ -187,6 +189,16 @@ public struct AssetSidebarView: View {
                                     }
                                     Spacer()
                                     Button {
+                                        replaceAudioTrackId = track.id
+                                        showAudioImporter = true
+                                    } label: {
+                                        Image(systemName: "arrow.triangle.2.circlepath")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Replace this audio file")
+                                    Button {
                                         viewModel.removeAudioTrack(id: track.id)
                                     } label: {
                                         Image(systemName: "trash")
@@ -203,6 +215,19 @@ public struct AssetSidebarView: View {
                                 }
                             }
                         }
+                    }
+
+                    .padding(.vertical, 6)
+                    .background(audioDropTargeted ? Color.green.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                    .onDrop(of: [.fileURL], isTargeted: $audioDropTargeted) { providers in
+                        for provider in providers {
+                            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                                if let url {
+                                    DispatchQueue.main.async { viewModel.importAudio(from: url) }
+                                }
+                            }
+                        }
+                        return true
                     }
 
                     Divider()
@@ -258,8 +283,9 @@ public struct AssetSidebarView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                viewModel.importAudio(from: url)
+                viewModel.importAudio(from: url, replacingTrackId: replaceAudioTrackId)
             }
+            replaceAudioTrackId = nil
         }
         .fileImporter(
             isPresented: $showAssetImporter,
