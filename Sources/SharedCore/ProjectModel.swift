@@ -543,6 +543,66 @@ public enum TemplateMode: String, Codable, CaseIterable, Sendable, Identifiable 
     }
 }
 
+/// How strict the video length is. A fixed second count left topics and
+/// animations uncovered, so length is a range/guide — coverage wins and
+/// the real audio decides the final length.
+public enum DurationMode: String, Codable, CaseIterable, Sendable, Identifiable {
+    case flexible = "flexible"   // target ± tolerance, e.g. 60s ±30
+    case range = "range"         // custom min-max seconds
+    case noFixed = "noFixed"     // no fixed length — cover everything
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .flexible: return "Target ± plus/minus (e.g. 60s ±30)"
+        case .range: return "Custom range (min–max)"
+        case .noFixed: return "No fixed length — cover everything"
+        }
+    }
+}
+
+public struct DurationSpec: Codable, Equatable, Sendable {
+    public var mode: DurationMode
+    public var targetSeconds: Int
+    public var toleranceSeconds: Int
+    public var minSeconds: Int
+    public var maxSeconds: Int
+    public init(mode: DurationMode = .flexible, targetSeconds: Int = 60,
+                toleranceSeconds: Int = 30, minSeconds: Int = 30, maxSeconds: Int = 120) {
+        self.mode = mode
+        self.targetSeconds = max(5, targetSeconds)
+        self.toleranceSeconds = max(0, toleranceSeconds)
+        self.minSeconds = max(5, min(minSeconds, maxSeconds))
+        self.maxSeconds = max(self.minSeconds, maxSeconds)
+    }
+    /// Seconds used only to proportion the first script draft/timestamps.
+    public var planningSeconds: Int {
+        switch mode {
+        case .flexible: return targetSeconds
+        case .range: return (minSeconds + maxSeconds) / 2
+        case .noFixed: return targetSeconds
+        }
+    }
+    public var displayLabel: String {
+        switch mode {
+        case .flexible:
+            let lo = max(5, targetSeconds - toleranceSeconds)
+            return "\(targetSeconds)s ±\(toleranceSeconds) (\(lo)–\(targetSeconds + toleranceSeconds)s)"
+        case .range: return "\(minSeconds)–\(maxSeconds)s"
+        case .noFixed: return "no fixed length (cover everything)"
+        }
+    }
+    public var agentInstruction: String {
+        switch mode {
+        case .flexible:
+            return "Aim for about \(targetSeconds) seconds, plus/minus \(toleranceSeconds) seconds is fine (\(displayLabel)). Cover ALL topics and animations properly inside that range — NEVER cut a topic, scene or animation just to hit an exact second count. The finished audio decides the final length."
+        case .range:
+            return "Keep the video within \(minSeconds)–\(maxSeconds) seconds. Cover ALL topics and animations properly inside that range — NEVER cut a topic, scene or animation just to hit an exact second count. The finished audio decides the final length."
+        case .noFixed:
+            return "There is NO fixed length. Cover every topic and animation fully and properly, however long that takes — NEVER cut content to fit a second count. The finished audio decides the final length."
+        }
+    }
+}
+
 public enum ProjectTemplateKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case blank = "blank"
     case seoPromo = "seo_promo"
@@ -630,6 +690,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var templateMode: TemplateMode?
     /// Template folder name when templateMode == .template; nil in sample mode.
     public var templateName: String?
+    /// Flexible length (nil = legacy fixed targetDurationSeconds).
+    public var duration: DurationSpec?
 
     public init(
         id: String = "MainVideo",
@@ -653,7 +715,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         flowState: ProjectFlowState? = nil,
         logoPath: String? = nil,
         templateMode: TemplateMode? = nil,
-        templateName: String? = nil
+        templateName: String? = nil,
+        duration: DurationSpec? = nil
     ) {
         self.id = id
         self.width = width
@@ -677,6 +740,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.logoPath = logoPath
         self.templateMode = templateMode
         self.templateName = templateName
+        self.duration = duration
     }
 
     public init(from decoder: Decoder) throws {
@@ -703,6 +767,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.logoPath = try? c.decodeIfPresent(String.self, forKey: .logoPath)
         self.templateMode = try? c.decodeIfPresent(TemplateMode.self, forKey: .templateMode)
         self.templateName = try? c.decodeIfPresent(String.self, forKey: .templateName)
+        self.duration = try? c.decodeIfPresent(DurationSpec.self, forKey: .duration)
     }
 
     /// Effective workflow state; legacy projects with audio count as synced.
@@ -714,6 +779,10 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     }
     public var effectiveSfxEnabled: Bool { sfxEnabled ?? true }
     public var effectiveTemplateMode: TemplateMode { templateMode ?? .template }
+    /// Legacy projects (fixed seconds only) become target ±30.
+    public var effectiveDuration: DurationSpec {
+        duration ?? DurationSpec(mode: .flexible, targetSeconds: targetDurationSeconds ?? 45, toleranceSeconds: 30)
+    }
     /// Trimmed topic, nil when blank.
     public var effectiveScriptTopic: String? {
         let t = (scriptTopic ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

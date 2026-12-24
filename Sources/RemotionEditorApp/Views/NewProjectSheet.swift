@@ -18,7 +18,16 @@ public struct NewProjectSheet: View {
     @State private var customHeight: Int = 1280
     @State private var useCustomResolution: Bool = false
     @State private var fps: Int = 60
-    @State private var targetDurationSeconds: Int = 45
+    @State private var targetDurationSeconds: Int = 60
+    @State private var durationMode: DurationMode = .flexible
+    @State private var durationToleranceSeconds: Int = 30
+    @State private var durationMinSeconds: Int = 30
+    @State private var durationMaxSeconds: Int = 120
+    private var durationSpec: DurationSpec {
+        DurationSpec(mode: durationMode, targetSeconds: targetDurationSeconds,
+                     toleranceSeconds: durationToleranceSeconds,
+                     minSeconds: durationMinSeconds, maxSeconds: durationMaxSeconds)
+    }
     @State private var brandName: String = "My Brand"
     @State private var websiteUrl: String = "www.example.com"
     @State private var ctaText: String = "Get Started"
@@ -115,23 +124,50 @@ public struct NewProjectSheet: View {
                         Text("30 fps (Standard)").tag(30)
                     }
 
-                    HStack {
-                        Text("Target Duration")
-                        Spacer()
-                        ForEach([15, 30, 45, 60, 90], id: \.self) { sec in
-                            Button("\(sec)s") {
-                                targetDurationSeconds = sec
-                            }
-                            .buttonStyle(.bordered)
-                            .tint(targetDurationSeconds == sec ? .green : .secondary)
-                            .controlSize(.small)
+                    Picker("Video Length", selection: $durationMode) {
+                        ForEach(DurationMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
                         }
-                        Stepper("\(targetDurationSeconds)s", value: $targetDurationSeconds, in: 5...600, step: 5)
-                            .labelsHidden()
-                        Text("\(targetDurationSeconds)s")
-                            .font(.caption.monospacedDigit())
-                            .frame(width: 36, alignment: .trailing)
                     }
+                    if durationMode == .flexible {
+                        HStack {
+                            Text("Target")
+                            Spacer()
+                            ForEach([30, 45, 60, 90, 120], id: \.self) { sec in
+                                Button("\(sec)s") { targetDurationSeconds = sec }
+                                    .buttonStyle(.bordered)
+                                    .tint(targetDurationSeconds == sec ? .green : .secondary)
+                                    .controlSize(.small)
+                            }
+                            Stepper("", value: $targetDurationSeconds, in: 5...1800, step: 5).labelsHidden()
+                            Text("\(targetDurationSeconds)s").font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                        }
+                        HStack {
+                            Text("Plus/minus")
+                            Spacer()
+                            ForEach([10, 20, 30, 40, 60], id: \.self) { sec in
+                                Button("±\(sec)") { durationToleranceSeconds = sec }
+                                    .buttonStyle(.bordered)
+                                    .tint(durationToleranceSeconds == sec ? .green : .secondary)
+                                    .controlSize(.small)
+                            }
+                            Stepper("", value: $durationToleranceSeconds, in: 0...1800, step: 5).labelsHidden()
+                            Text("±\(durationToleranceSeconds)s").font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                        }
+                    } else if durationMode == .range {
+                        HStack {
+                            Text("Min")
+                            Stepper("\(durationMinSeconds)s", value: $durationMinSeconds, in: 5...3600, step: 5)
+                            Text("Max")
+                            Stepper("\(durationMaxSeconds)s", value: $durationMaxSeconds, in: 5...3600, step: 5)
+                        }
+                        if durationMinSeconds > durationMaxSeconds {
+                            Label("Min must be less than or equal to Max.", systemImage: "exclamationmark.circle")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                    Text("Length is flexible: \(durationSpec.displayLabel). All topics and animations must be covered — content is never cut to hit exact seconds. The finished audio decides the final length.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section("Step 1 — Script (before any video)") {
@@ -284,7 +320,7 @@ public struct NewProjectSheet: View {
                         Text("├── AGENTS.md    (Specs, languages, & /remotion skills)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.green)
-                        Text("└── README.md    (\(aspectPreset.ratioLabel), \(finalWidth)×\(finalHeight), \(targetDurationSeconds)s @ \(fps)fps)")
+                        Text("└── README.md    (\(aspectPreset.ratioLabel), \(finalWidth)×\(finalHeight), \(durationSpec.displayLabel) @ \(fps)fps)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                     }
@@ -307,7 +343,7 @@ public struct NewProjectSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.green)
-                .disabled(sanitizedName.isEmpty || CompositionSettings.topicValidationError(source: scriptSource, topic: scriptTopic) != nil)
+                .disabled(sanitizedName.isEmpty || (durationMode == .range && durationMinSeconds > durationMaxSeconds) || CompositionSettings.topicValidationError(source: scriptSource, topic: scriptTopic) != nil)
             }
         }
         .padding(20)
@@ -446,7 +482,7 @@ public struct NewProjectSheet: View {
                 width: finalWidth,
                 height: finalHeight,
                 fps: fps,
-                targetDurationSeconds: targetDurationSeconds,
+                targetDurationSeconds: durationSpec.planningSeconds,
                 brandName: brandName,
                 websiteUrl: websiteUrl,
                 ctaText: ctaText,
@@ -459,7 +495,8 @@ public struct NewProjectSheet: View {
                 sfxEnabled: sfxEnabled,
                 userScript: userScript,
                 templateMode: fromSample ? .fromSample : .template,
-                sampleFileURL: fromSample ? sampleFileURL : nil
+                sampleFileURL: fromSample ? sampleFileURL : nil,
+                duration: durationSpec
             )
             if openInAntigravityAfterCreate {
                 viewModel.openInAntigravityIDE()

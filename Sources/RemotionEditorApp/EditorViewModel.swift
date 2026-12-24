@@ -450,7 +450,8 @@ public final class EditorViewModel: ObservableObject {
         sfxEnabled: Bool = true,
         userScript: String = "",
         templateMode: TemplateMode = .template,
-        sampleFileURL: URL? = nil
+        sampleFileURL: URL? = nil,
+        duration: DurationSpec? = nil
     ) throws {
         let created = try store.createStructuredProject(
             templateURL: Self.defaultTemplateURL,
@@ -475,7 +476,8 @@ public final class EditorViewModel: ObservableObject {
             sfxEnabled: sfxEnabled,
             userScript: userScript,
             templateMode: templateMode,
-            sampleFileURL: sampleFileURL
+            sampleFileURL: sampleFileURL,
+            duration: duration
         )
         self.projectRootDirectory = rootURL
         self.projectDirectory = rootURL.appendingPathComponent("codes")
@@ -489,7 +491,7 @@ public final class EditorViewModel: ObservableObject {
         self.activeSelection = nil
         self.webReloadTick += 1
         self.projectRevision += 1
-        self.statusMessage = "Created \(name) (\(width)×\(height) • \(targetDurationSeconds)s @ \(fps)fps)"
+        self.statusMessage = "Created \(name) (\(width)×\(height) • \(created.composition.effectiveDuration.displayLabel) @ \(fps)fps)"
         recordRecentProject(name: name, rootURL: rootURL, width: width, height: height)
         updateTrackedDiskTimestamps(codesURL: rootURL.appendingPathComponent("codes"))
         refreshSampleFiles()

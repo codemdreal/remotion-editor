@@ -246,7 +246,8 @@ public final class ProjectStore {
         sfxEnabled: Bool = true,
         userScript: String = "",
         templateMode: TemplateMode = .template,
-        sampleFileURL: URL? = nil
+        sampleFileURL: URL? = nil,
+        duration: DurationSpec? = nil
     ) throws -> RemotionProject {
         let resolvedSourceForValidation = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
         if let topicError = CompositionSettings.topicValidationError(source: resolvedSourceForValidation, topic: scriptTopic) {
@@ -332,7 +333,9 @@ public final class ProjectStore {
         project.composition.width = width
         project.composition.height = height
         project.composition.fps = fps
-        project.composition.targetDurationSeconds = targetDurationSeconds
+        let effectiveDuration = duration ?? DurationSpec(mode: .flexible, targetSeconds: targetDurationSeconds, toleranceSeconds: 30)
+        project.composition.duration = effectiveDuration
+        project.composition.targetDurationSeconds = effectiveDuration.planningSeconds
         let resolvedScriptSource = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
         project.composition.autoWriteScript = resolvedScriptSource == .aiGenerated
         project.composition.scriptTopic = scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -372,7 +375,8 @@ public final class ProjectStore {
                 ctaText: project.composition.ctaText,
                 topic: scriptTopic,
                 notes: scriptNotes,
-                targetDurationSeconds: targetDurationSeconds,
+                targetDurationSeconds: effectiveDuration.planningSeconds,
+                duration: effectiveDuration,
                 languages: activeLangs
             )
             try generated.withTimestamps.write(to: timedScriptPath, atomically: true, encoding: .utf8)
@@ -381,7 +385,7 @@ public final class ProjectStore {
             let clean = userScript.trimmingCharacters(in: .whitespacesAndNewlines)
             let beats = ScriptBeats.beats(fromCleanScript: clean)
             try (clean.isEmpty ? "" : clean + "\n").write(to: cleanScriptPath, atomically: true, encoding: .utf8)
-            try ScriptBeats.timedScript(projectName: projectName, beats: beats, targetDurationSeconds: targetDurationSeconds)
+            try ScriptBeats.timedScript(projectName: projectName, beats: beats, targetDurationSeconds: effectiveDuration.planningSeconds, duration: effectiveDuration)
                 .write(to: timedScriptPath, atomically: true, encoding: .utf8)
         }
 
@@ -407,7 +411,7 @@ public final class ProjectStore {
         - **Aspect Ratio**: \(ratioLabel)
         - **Resolution**: \(width)×\(height)
         - **Frame Rate**: \(fps) fps
-        - **Target Video Length**: \(targetDurationSeconds)s (\(targetDurationSeconds * fps) frames)
+        - **Video Length**: \(effectiveDuration.displayLabel) — cover all topics/animations, never cut content for exact seconds; audio decides final length
         - **Languages**: \(langSummary)
         - **Script Source**: \(resolvedScriptSource.displayName) (editable in the app / `scripts/`)
         \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Topic**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")
@@ -437,7 +441,7 @@ public final class ProjectStore {
         ## NO TEMPLATE — Build From the Sample Video (MANDATORY, DO THIS FIRST)
         This project was created in **fromSample** mode: there is deliberately NO template and no pre-made scenes. Do NOT fall back to any built-in template scenes.
         1. **FIRST analyse the sample video in `sample/`** (`\(sampleURL.path)`, `list_sample` MCP tool): extract/watch frames and note its style, motion, layout, pacing, typography, colours, transitions and scene structure.
-        2. Then **build the scenes and code from scratch** in `codes/src/scenes/` in that analysed style, matched to the script beats and target duration.
+        2. Then **build the scenes and code from scratch** in `codes/src/scenes/` in that analysed style, matched to the script beats and the flexible duration below.
         3. If `sample/` is still empty, ask the user to drop their sample video there before building scenes — do not invent a style from a template.
         4. Assets still come from `assets/` (below): your logo/branding replaces the sample's. Script -> audio -> sync order and the render gate are unchanged.
 
@@ -457,14 +461,14 @@ public final class ProjectStore {
         - Example: the sample is a fast kinetic-typography promo carrying another company's logo, and `assets/` contains the user's `logo.svg` — rebuild the same kinetic style, pacing and layout as the sample, but with the user's `assets/logo.svg` in place of the sample logo. Same style, user's assets.
         - Use other assets (images/clips) via `staticFile("assets/<name>")`; they sync to `codes/public/assets/` on rebuild (`list_assets` MCP tool shows them).
         - **NEVER** copy scenes/themes from `video 1` or any other unrelated project directory.
-        - Design every scene in `codes/src/scenes/` freshly to match the sample style and the target duration of **\(targetDurationSeconds) seconds**.
+        - Design every scene in `codes/src/scenes/` freshly to match the sample style.\n\n        ## Duration (FLEXIBLE — coverage wins over seconds)\n        \(effectiveDuration.agentInstruction)
 
         ## Language & Script Rules
         - **Target Languages & Ratios**: \(langSummary)
         - **All On-Screen Video Texts & Spoken Voiceover Scripts** MUST follow the selected language(s) and ratio above.
         - **Auto-Script Writing**: \(autoWriteScript ? "ENABLED" : "Optional")
         \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Script Topic (generate the script ABOUT this)**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")- When writing or updating scripts for the video:
-          1. Write **`\(timedScriptPath.path)`** WITH `[MM:SS - MM:SS]` timestamps matched to the **\(targetDurationSeconds)s** duration and scene cuts.
+          1. Write **`\(timedScriptPath.path)`** WITH `[MM:SS - MM:SS]` timestamps as a planning guide for the duration **\(effectiveDuration.displayLabel)** and scene cuts. \(effectiveDuration.agentInstruction)
           2. Write **`\(cleanScriptPath.path)`** WITHOUT timestamps, labels, or stage directions (pure spoken text ready for external TTS/voiceover generation).
 
         ## Project Information
@@ -475,7 +479,7 @@ public final class ProjectStore {
         - **Sample Directory**: `\(sampleURL.path)` (style reference only)
         - **Assets Directory**: `\(assetsURL.path)` (use these exact files; logo here replaces sample logo)
         - **Scripts Directory**: `\(scriptsURL.path)`
-        - **Target Duration**: \(targetDurationSeconds) seconds (\(targetDurationSeconds * fps) frames)
+        - **Duration**: \(effectiveDuration.displayLabel) (planning guide \(effectiveDuration.planningSeconds)s)
         - **Aspect Ratio**: \(ratioLabel)
         - **Resolution**: \(width)×\(height)
         - **Frame Rate**: \(fps) fps
@@ -553,7 +557,8 @@ public final class ProjectStore {
         try ScriptBeats.timedScript(
             projectName: project.projectName,
             beats: beats,
-            targetDurationSeconds: project.composition.targetDurationSeconds ?? 45
+            targetDurationSeconds: project.composition.effectiveDuration.planningSeconds,
+            duration: project.composition.effectiveDuration
         ).write(to: timedScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
 
         let wasSynced = project.composition.effectiveFlowState == .audioSynced

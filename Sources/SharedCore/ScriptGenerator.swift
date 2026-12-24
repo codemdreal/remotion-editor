@@ -16,6 +16,7 @@ public final class ScriptGenerator {
         topic: String,
         notes: String = "",
         targetDurationSeconds: Int,
+        duration: DurationSpec? = nil,
         languages: [LanguageAllocation]
     ) -> GeneratedScripts {
         let activeLangs = languages.isEmpty
@@ -56,11 +57,13 @@ public final class ScriptGenerator {
 
         var timedLines: [String] = []
         timedLines.append("# Voiceover Script (With Timestamps) — \(projectName)")
-        timedLines.append("# Target Duration: \(totalSec)s | Brand: \(brandName) (\(websiteUrl))")
+        timedLines.append("# Duration: \(duration?.displayLabel ?? "\(totalSec)s") | Brand: \(brandName) (\(websiteUrl))")
         timedLines.append("# Languages: \(activeLangs.map { "\($0.name) (\($0.ratioPercent)%)" }.joined(separator: ", "))")
         timedLines.append("# Topic: \(subject)")
         let trimmedNotes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedNotes.isEmpty { timedLines.append("# Angle / Notes: \(trimmedNotes)") }
+        if let duration { timedLines.append("# Length rule: \(duration.agentInstruction)") }
+        timedLines.append("# Timestamps below are a planning guide only — cover every topic/animation; final length follows the audio.")
         timedLines.append("")
 
         var cleanLines: [String] = []

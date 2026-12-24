@@ -219,14 +219,16 @@ public enum ScriptBeats {
     public static func timedScript(
         projectName: String,
         beats: [String],
-        targetDurationSeconds: Int
+        targetDurationSeconds: Int,
+        duration: DurationSpec? = nil
     ) -> String {
         let total = max(5, targetDurationSeconds)
         let weights = beats.map { max(1, $0.split(whereSeparator: { $0.isWhitespace }).count) }
         let weightSum = max(1, weights.reduce(0, +))
         var lines = [
             "# Voiceover Script (With Timestamps) — \(projectName)",
-            "# Target Duration: \(total)s",
+            "# Duration: \(duration?.displayLabel ?? "\(total)s")",
+            "# Timestamps are a planning guide only — cover every topic/animation; final length follows the audio.",
             ""
         ]
         var cursor = 0.0

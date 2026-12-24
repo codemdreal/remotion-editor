@@ -136,7 +136,17 @@ final class MCPHandler {
                 let width = args["width"]?.doubleValue.map { Int($0) } ?? preset.width
                 let height = args["height"]?.doubleValue.map { Int($0) } ?? preset.height
                 let fps = args["fps"]?.doubleValue.map { Int($0) } ?? 60
-                let targetDuration = args["targetDurationSeconds"]?.doubleValue.map { max(5, Int($0)) } ?? 45
+                let targetDuration = args["targetDurationSeconds"]?.doubleValue.map { max(5, Int($0)) } ?? 60
+                let durationModeRaw = args["durationMode"]?.stringValue ?? "flexible"
+                guard let durationMode = DurationMode(rawValue: durationModeRaw) else {
+                    return textResult("Invalid durationMode '\(durationModeRaw)'. Use flexible, range or noFixed.", isError: true)
+                }
+                let durationSpec = DurationSpec(
+                    mode: durationMode,
+                    targetSeconds: targetDuration,
+                    toleranceSeconds: args["durationToleranceSeconds"]?.doubleValue.map { max(0, Int($0)) } ?? 30,
+                    minSeconds: args["durationMinSeconds"]?.doubleValue.map { max(5, Int($0)) } ?? 30,
+                    maxSeconds: args["durationMaxSeconds"]?.doubleValue.map { max(5, Int($0)) } ?? 120)
                 let brandName = args["brandName"]?.stringValue ?? "My Brand"
                 let websiteUrl = args["websiteUrl"]?.stringValue ?? "www.example.com"
                 let ctaText = args["ctaText"]?.stringValue ?? "Get Started"
@@ -176,7 +186,7 @@ final class MCPHandler {
                     width: width,
                     height: height,
                     fps: fps,
-                    targetDurationSeconds: targetDuration,
+                    targetDurationSeconds: durationSpec.planningSeconds,
                     brandName: brandName,
                     websiteUrl: websiteUrl,
                     ctaText: ctaText,
@@ -189,12 +199,13 @@ final class MCPHandler {
                     sfxEnabled: sfxEnabled,
                     userScript: userScript,
                     templateMode: templateMode,
-                    sampleFileURL: samplePath.map { URL(fileURLWithPath: $0) }
+                    sampleFileURL: samplePath.map { URL(fileURLWithPath: $0) },
+                    duration: durationSpec
                 )
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -214,7 +225,7 @@ final class MCPHandler {
                 let data = try JSONEncoder().encode(proj)
                 let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
                 let root = store.resolveDirectories(from: url).rootURL
-                return textResult("templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
+                return textResult("duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
 
             case "update_brand_props":
                 guard let url = await resolveProjectURL(args) else {
@@ -230,6 +241,18 @@ final class MCPHandler {
                 if let v = args["height"]?.doubleValue { proj.composition.height = Int(v) }
                 if let v = args["fps"]?.doubleValue { proj.composition.fps = Int(v) }
                 if let v = args["targetDurationSeconds"]?.doubleValue { proj.composition.targetDurationSeconds = max(5, Int(v)) }
+                if args["durationMode"]?.stringValue != nil || args["durationToleranceSeconds"] != nil
+                    || args["durationMinSeconds"] != nil || args["durationMaxSeconds"] != nil {
+                    let cur = proj.composition.effectiveDuration
+                    let mode = DurationMode(rawValue: args["durationMode"]?.stringValue ?? cur.mode.rawValue) ?? cur.mode
+                    proj.composition.duration = DurationSpec(
+                        mode: mode,
+                        targetSeconds: proj.composition.targetDurationSeconds ?? cur.targetSeconds,
+                        toleranceSeconds: args["durationToleranceSeconds"]?.doubleValue.map { max(0, Int($0)) } ?? cur.toleranceSeconds,
+                        minSeconds: args["durationMinSeconds"]?.doubleValue.map { max(5, Int($0)) } ?? cur.minSeconds,
+                        maxSeconds: args["durationMaxSeconds"]?.doubleValue.map { max(5, Int($0)) } ?? cur.maxSeconds)
+                    proj.composition.targetDurationSeconds = proj.composition.duration?.planningSeconds
+                }
                 try store.save(proj, to: url)
                 await notifyGUIReload()
                 return textResult("Updated brand props for '\(proj.composition.brandName)' (\(proj.composition.width)x\(proj.composition.height)).")
@@ -612,7 +635,11 @@ final class MCPHandler {
                 "width": .object(["type": .string("number")]),
                 "height": .object(["type": .string("number")]),
                 "fps": .object(["type": .string("number")]),
-                "targetDurationSeconds": .object(["type": .string("number")]),
+                "targetDurationSeconds": .object(["type": .string("number"), "description": .string("Planning target seconds (flexible, not exact)")]),
+                "durationMode": .object(["type": .string("string"), "description": .string("flexible = target ± tolerance (default), range = custom min-max, noFixed = no fixed length, cover everything. Content is never cut for exact seconds; audio decides final length")]),
+                "durationToleranceSeconds": .object(["type": .string("number"), "description": .string("Plus/minus seconds for flexible mode, e.g. 30 or 40")]),
+                "durationMinSeconds": .object(["type": .string("number")]),
+                "durationMaxSeconds": .object(["type": .string("number")]),
                 "brandName": .object(["type": .string("string")]),
                 "websiteUrl": .object(["type": .string("string")]),
                 "ctaText": .object(["type": .string("string")]),
@@ -639,7 +666,12 @@ final class MCPHandler {
                 "headlineTag": .object(["type": .string("string")]),
                 "width": .object(["type": .string("number")]),
                 "height": .object(["type": .string("number")]),
-                "fps": .object(["type": .string("number")])
+                "fps": .object(["type": .string("number")]),
+                "targetDurationSeconds": .object(["type": .string("number")]),
+                "durationMode": .object(["type": .string("string"), "description": .string("flexible, range or noFixed")]),
+                "durationToleranceSeconds": .object(["type": .string("number")]),
+                "durationMinSeconds": .object(["type": .string("number")]),
+                "durationMaxSeconds": .object(["type": .string("number")])
             ]),
             tool("add_scene", "Append a new scene clip to the timeline.", [
                 "projectPath": .object(["type": .string("string")]),

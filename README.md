@@ -7,7 +7,14 @@ Audio is the master clock. Making the video first and fitting audio after is
 what breaks sync, so the editor enforces this order:
 
 1. **New project settings first** — script source (you provide it, or the app
-   generates it with timestamps), SFX on/off, duration, languages, brand.
+   generates it with timestamps), SFX on/off, flexible duration, languages,
+   brand. **Duration is flexible, never exact seconds**: target ± plus/minus
+   (e.g. 60s ±30/±40, custom tolerance), a custom min–max range, or
+   "no fixed length — cover everything". All topics and animations must be
+   covered; content is never cut to hit an exact second count, and the
+   finished audio decides the final length. MCP:
+   `durationMode` (`flexible`/`range`/`noFixed`),
+   `durationToleranceSeconds`, `durationMinSeconds`, `durationMaxSeconds`.
    Choosing **"Generate script for me"** requires a **Topic** (what the script
    is about) and accepts optional angle/notes; the topic is saved in the
    project, shown in the header and script view, and written into the

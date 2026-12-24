@@ -296,4 +296,43 @@ extension SharedCoreTests {
                 atPath: dir.appendingPathComponent("outputs/render.log").path))
         }
     }
+
+    func testFlexibleDurationModesAndLabels() {
+        let flex = DurationSpec(mode: .flexible, targetSeconds: 60, toleranceSeconds: 30)
+        XCTAssertEqual(flex.displayLabel, "60s ±30 (30–90s)")
+        XCTAssertEqual(flex.planningSeconds, 60)
+        XCTAssertTrue(flex.agentInstruction.contains("NEVER cut"))
+        let range = DurationSpec(mode: .range, minSeconds: 90, maxSeconds: 30)
+        XCTAssertEqual(range.minSeconds, 30); XCTAssertEqual(range.maxSeconds, 90)
+        XCTAssertEqual(range.planningSeconds, 60)
+        let noFixed = DurationSpec(mode: .noFixed)
+        XCTAssertTrue(noFixed.displayLabel.contains("no fixed length"))
+        XCTAssertTrue(noFixed.agentInstruction.contains("NO fixed length"))
+    }
+
+    func testDurationRoundTripAndLegacy() throws {
+        var comp = CompositionSettings(targetDurationSeconds: 45)
+        XCTAssertEqual(comp.effectiveDuration.mode, .flexible)
+        XCTAssertEqual(comp.effectiveDuration.targetSeconds, 45)
+        comp.duration = DurationSpec(mode: .range, minSeconds: 40, maxSeconds: 100)
+        let data = try JSONEncoder().encode(comp)
+        let back = try JSONDecoder().decode(CompositionSettings.self, from: data)
+        XCTAssertEqual(back.duration?.mode, .range)
+        XCTAssertEqual(back.effectiveDuration.maxSeconds, 100)
+        // Legacy JSON without duration key still decodes.
+        let legacy = #"{"id":"MainVideo","targetDurationSeconds":45}"#.data(using: .utf8)!
+        let old = try JSONDecoder().decode(CompositionSettings.self, from: legacy)
+        XCTAssertNil(old.duration)
+        XCTAssertEqual(old.effectiveDuration.toleranceSeconds, 30)
+    }
+
+    func testGeneratedScriptCarriesFlexibleDurationRule() {
+        let spec = DurationSpec(mode: .flexible, targetSeconds: 60, toleranceSeconds: 40)
+        let gen = ScriptGenerator().generate(
+            projectName: "P", brandName: "B", websiteUrl: "x.com", ctaText: "Go",
+            topic: "CRM", targetDurationSeconds: spec.planningSeconds, duration: spec,
+            languages: [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)])
+        XCTAssertTrue(gen.withTimestamps.contains("60s ±40"))
+        XCTAssertTrue(gen.withTimestamps.contains("cover every topic"))
+    }
 }
