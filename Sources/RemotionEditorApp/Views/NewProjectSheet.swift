@@ -7,7 +7,7 @@ public struct NewProjectSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var projectName: String = "video-2"
-    @State private var parentFolder: URL = URL(fileURLWithPath: "/Users/mdreal/DND/Video")
+    @State private var parentFolder: URL = AppPaths.defaultProjectsURL
     @State private var selectedTemplatePath: String = EditorViewModel.blankTemplateURL.path
     @State private var aspectPreset: VideoAspectPreset = .vertical720
     @State private var customWidth: Int = 720

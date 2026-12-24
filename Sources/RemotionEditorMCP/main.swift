@@ -35,8 +35,8 @@ final class MCPHandler {
     private let analyzer = AudioAnalyzer()
     private let renderManager = RenderManager()
     private let ipc = IPCClient()
-    private let defaultTemplate = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates/SaasPromoTemplate")
-    private let blankTemplate = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates/BlankVideoTemplate")
+    private var defaultTemplate: URL { AppPaths.defaultTemplateURL }
+    private var blankTemplate: URL { AppPaths.blankTemplateURL }
 
     private var activeProjectPath: String?
 
@@ -436,7 +436,7 @@ final class MCPHandler {
                 }
                 let proj = try store.load(from: url)
                 let templateName = args["templateName"]?.stringValue ?? proj.projectName
-                let templatesRoot = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates")
+                let templatesRoot = AppPaths.templatesRootURL
                 let savedURL = try store.saveAsTemplate(from: url, templatesRoot: templatesRoot, templateName: templateName)
                 return textResult("Saved project as reusable template '\(savedURL.lastPathComponent)' at \(savedURL.path).")
 
@@ -444,9 +444,12 @@ final class MCPHandler {
                 guard let url = await resolveProjectURL(args) else {
                     return textResult("No active project", isError: true)
                 }
-                let ok = store.rebuildPlayerBundleIfNeeded(codesURL: url, force: true)
+                let result = store.rebuildPlayerBundle(codesURL: url, force: true)
                 _ = await ipc.send(IPCCommand(action: "reload_from_disk"))
-                return textResult(ok ? "Rebuilt public/player.js and refreshed Remotion Studio preview." : "Preview reload requested (esbuild skipped or failed).", isError: !ok)
+                if result.rebuilt {
+                    return textResult("Rebuilt public/player.js and refreshed Remotion Studio preview.")
+                }
+                return textResult("Preview rebuild failed: \(result.errorMessage ?? "unknown esbuild error")", isError: true)
 
             case "seek_preview":
                 guard let frame = args["frame"]?.doubleValue else {

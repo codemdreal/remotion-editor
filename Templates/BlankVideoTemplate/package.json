@@ -1,11 +1,11 @@
 {
-  "name": "seo-service-video",
+  "name": "blank-video-template",
   "version": "1.0.0",
-  "description": "High-converting vertical SaaS/Agency SEO service promo video built with Remotion",
+  "description": "Blank Remotion video template for Remotion Studio Mac",
   "scripts": {
     "dev": "remotion studio",
     "build": "remotion bundle",
-    "render": "remotion render SeoServicePromo \"../output/seo-service-promo.mp4\""
+    "render": "remotion render MainVideo \"../outputs/video.mp4\""
   },
   "dependencies": {
     "@remotion/cli": "^4.0.0",

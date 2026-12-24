@@ -17,7 +17,7 @@ public enum ProjectStoreError: Error, LocalizedError {
 public final class ProjectStore {
     public static let manifestFilename = "project.remotion.json"
     public static let selectionFilename = "selection.remotion.json"
-    public static let mcpBinaryPath = "/Users/mdreal/DND/Video/remotion-editor/.build/release/remotion-editor-mcp"
+    public static var mcpBinaryPath: String { AppPaths.mcpBinaryPath }
 
     public init() {}
 
@@ -359,8 +359,7 @@ public final class ProjectStore {
 
         ## Required Skills
         Before writing or modifying any video code in this workspace, you MUST read and follow:
-        - `/remotion`: `/Users/mdreal/.agents/skills/remotion/SKILL.md`
-        - `/remotion-best-practices`: `/Users/mdreal/.agents/skills/remotion-best-practices/SKILL.md`
+        - Remotion best practices: follow the official Remotion documentation for compositions, sequences, and rendering.
 
         ## Strict Sample & Asset Isolation Rule
         - **ONLY** use reference videos, colors, pacing, typography, and motion patterns found inside `\(sampleURL.path)`.
@@ -418,16 +417,27 @@ public final class ProjectStore {
     }
 
     /// Rebuilds `codes/public/player.js` using local esbuild if any file in `src/` is newer than `public/player.js` (or if `force == true`).
+    public struct RebuildResult: Sendable {
+        public let rebuilt: Bool
+        public let errorMessage: String?
+    }
+
     @discardableResult
     public func rebuildPlayerBundleIfNeeded(codesURL: URL, force: Bool = false) -> Bool {
+        rebuildPlayerBundle(codesURL: codesURL, force: force).rebuilt
+    }
+
+    public func rebuildPlayerBundle(codesURL: URL, force: Bool = false) -> RebuildResult {
         let fm = FileManager.default
         let playerJS = codesURL.appendingPathComponent("public/player.js")
         let playerHost = codesURL.appendingPathComponent("src/PlayerHost.tsx")
         let esbuildBin = codesURL.appendingPathComponent("node_modules/.bin/esbuild")
 
-        guard fm.fileExists(atPath: playerHost.path),
-              fm.fileExists(atPath: esbuildBin.path) else {
-            return false
+        guard fm.fileExists(atPath: playerHost.path) else {
+            return RebuildResult(rebuilt: false, errorMessage: "src/PlayerHost.tsx not found in \(codesURL.path)")
+        }
+        guard fm.fileExists(atPath: esbuildBin.path) else {
+            return RebuildResult(rebuilt: false, errorMessage: "esbuild not found at \(esbuildBin.path). Run npm install in the project codes folder first.")
         }
 
         var needsRebuild = force || !fm.fileExists(atPath: playerJS.path)
@@ -448,7 +458,7 @@ public final class ProjectStore {
             }
         }
 
-        guard needsRebuild else { return false }
+        guard needsRebuild else { return RebuildResult(rebuilt: false, errorMessage: nil) }
 
         let proc = Process()
         proc.currentDirectoryURL = codesURL
@@ -467,12 +477,22 @@ public final class ProjectStore {
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(existingPath)"
         proc.environment = env
 
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
         do {
             try proc.run()
+            let outData = pipe.fileHandleForReading.readDataToEndOfFile()
             proc.waitUntilExit()
-            return proc.terminationStatus == 0
+            if proc.terminationStatus == 0 {
+                return RebuildResult(rebuilt: true, errorMessage: nil)
+            }
+            let tail = String(data: outData, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let detail = tail.isEmpty ? "esbuild exited with code \(proc.terminationStatus)" : String(tail.suffix(2000))
+            return RebuildResult(rebuilt: false, errorMessage: detail)
         } catch {
-            return false
+            return RebuildResult(rebuilt: false, errorMessage: "Could not run esbuild: \(error.localizedDescription)")
         }
     }
 }

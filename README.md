@@ -30,7 +30,10 @@ npm install
 ### 2. Build & Install `Remotion Studio.app`
 ```bash
 swift build -c release
+mkdir -p RemotionEditor.app/Contents/MacOS RemotionEditor.app/Contents/Resources
 cp -f .build/release/RemotionEditorApp RemotionEditor.app/Contents/MacOS/RemotionEditorApp
+cp -f .build/release/remotion-editor-mcp RemotionEditor.app/Contents/MacOS/remotion-editor-mcp
+cp -R Templates RemotionEditor.app/Contents/Resources/Templates
 codesign --force --deep --sign - RemotionEditor.app
 rm -rf "/Applications/Remotion Studio.app"
 cp -R RemotionEditor.app "/Applications/Remotion Studio.app"
@@ -54,13 +57,51 @@ Every new project created by Remotion Studio automatically includes a `.mcp.json
 {
   "mcpServers": {
     "remotion-editor": {
-      "command": "/Users/mdreal/DND/Video/remotion-editor/.build/release/remotion-editor-mcp",
+      "command": "/absolute/path/to/remotion-editor/.build/release/remotion-editor-mcp",
       "args": []
     }
   }
 }
 ```
-*(Update the `command` path to match where you cloned/built `remotion-editor`.)*
+*(Replace `/absolute/path/to` with where you cloned/built `remotion-editor`.
+Projects created by the app get this filled in automatically with the resolved
+binary path.)*
+
+### Paths & environment overrides
+No personal paths are hardcoded. Templates are resolved in this order:
+`$REMOTION_EDITOR_TEMPLATES`, the app bundle's `Contents/Resources/Templates`,
+next to / above the executable (repo checkout), `./Templates`, then
+`~/Library/Application Support/RemotionStudio/Templates`.
+New projects default to `~/Movies/RemotionStudio`
+(override with `$REMOTION_EDITOR_PROJECTS`). The MCP binary path can be
+forced with `$REMOTION_EDITOR_MCP`.
+
+### Generated files (not in git)
+`public/player.js` in each template/project is a generated esbuild bundle and
+is gitignored. Regenerate it with the app's preview rebuild, the
+`rebuild_preview` MCP tool, or:
+```bash
+cd Templates/BlankVideoTemplate
+./node_modules/.bin/esbuild src/PlayerHost.tsx --bundle --outfile=public/player.js --platform=browser --jsx=automatic --minify
+```
+Sample voiceover audio is likewise not committed; add your own under
+`public/`. Shared template files (`PlayerHost.tsx`, `types.ts`,
+`DraggableElement.tsx`, `package-lock.json`) have canonical copies in
+`Templates/shared/` — edit there and run
+`scripts/sync-shared-template-files.sh`.
+
+### Tests
+```bash
+swift test
+```
+
+### IPC security
+The app's local bridge (127.0.0.1:43821) requires a per-install token stored
+at `~/Library/Application Support/RemotionStudio/ipc-token` (mode 0600),
+sent by the MCP client as the `X-Remotion-Token` header.
+
+## License
+MIT — see [LICENSE](LICENSE).
 
 ### 2. Available MCP Tools
 - `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/`, `scripts/`, `.mcp.json`, `AGENTS.md`, and `README.md` with target duration, language ratios, and optional auto-generated scripts.

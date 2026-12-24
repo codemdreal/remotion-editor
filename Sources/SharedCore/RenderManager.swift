@@ -78,10 +78,23 @@ public final class RenderManager {
         process.standardOutput = pipe
         process.standardError = pipe
 
+        // Keep the tail of Remotion output so failures surface the real error.
+        final class OutputTail: @unchecked Sendable {
+            private let lock = NSLock()
+            private var text = ""
+            func append(_ s: String) {
+                lock.lock(); defer { lock.unlock() }
+                text += s
+                if text.count > 8000 { text = String(text.suffix(8000)) }
+            }
+            var value: String { lock.lock(); defer { lock.unlock() }; return text }
+        }
+        let outputTail = OutputTail()
         let handle = pipe.fileHandleForReading
         handle.readabilityHandler = { fileHandle in
             let data = fileHandle.availableData
             guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            outputTail.append(text)
 
             // Parse "Rendering frames  123/456"
             if let range = text.range(of: #"Rendering frames\s+(\d+)/(\d+)"#, options: .regularExpression) {
@@ -124,7 +137,10 @@ public final class RenderManager {
             ))
             return outputURL
         } else {
-            let errMsg = "Remotion render exited with code \(process.terminationStatus)"
+            let tail = outputTail.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let errMsg = tail.isEmpty
+                ? "Remotion render exited with code \(process.terminationStatus)"
+                : "Remotion render exited with code \(process.terminationStatus):\n\(String(tail.suffix(2000)))"
             onProgress(RenderProgress(
                 isRendering: false,
                 renderedFrames: 0,

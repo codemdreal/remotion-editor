@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import SharedCore
 
 public struct WelcomeView: View {
     @ObservedObject var viewModel: EditorViewModel
@@ -209,7 +210,7 @@ public struct WelcomeView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video")
+        panel.directoryURL = AppPaths.defaultProjectsURL
         panel.prompt = "Open Video Project"
         if panel.runModal() == .OK, let url = panel.url {
             openProjectSafely(at: url)

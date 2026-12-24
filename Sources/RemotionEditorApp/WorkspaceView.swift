@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import SharedCore
 
 public struct WorkspaceView: View {
     @ObservedObject var viewModel: EditorViewModel
@@ -109,7 +110,7 @@ public struct WorkspaceView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video")
+        panel.directoryURL = AppPaths.defaultProjectsURL
         panel.prompt = "Open Remotion Project"
         if panel.runModal() == .OK, let url = panel.url {
             try? viewModel.openProject(at: url)

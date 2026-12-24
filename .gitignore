@@ -11,6 +11,9 @@ dist/
 node_modules/
 .remotion/
 public/player.js
+Templates/*/public/player.js
+Templates/*/public/voiceover.wav
+Templates/SaasPromoTemplate/package-lock.json
 
 # macOS & IDE
 .DS_Store

@@ -24,5 +24,9 @@ let package = Package(
             name: "RemotionEditorMCP",
             dependencies: ["SharedCore"]
         ),
+        .testTarget(
+            name: "SharedCoreTests",
+            dependencies: ["SharedCore"]
+        ),
     ]
 )

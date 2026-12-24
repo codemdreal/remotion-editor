@@ -51,9 +51,9 @@ public final class EditorViewModel: ObservableObject {
     private var lastPlayerJSModDate: Date?
     private static let recentsKey = "recentRemotionProjects"
 
-    public static let templatesRootURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates")
-    public static let defaultTemplateURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates/SaasPromoTemplate")
-    public static let blankTemplateURL = URL(fileURLWithPath: "/Users/mdreal/DND/Video/remotion-editor/Templates/BlankVideoTemplate")
+    public static var templatesRootURL: URL { AppPaths.templatesRootURL }
+    public static var defaultTemplateURL: URL { AppPaths.defaultTemplateURL }
+    public static var blankTemplateURL: URL { AppPaths.blankTemplateURL }
 
     public init() {
         selectedSceneId = project.scenes.first?.id
@@ -175,8 +175,8 @@ public final class EditorViewModel: ObservableObject {
             items = saved.filter { FileManager.default.fileExists(atPath: $0.path) }
         }
 
-        // Also scan /Users/mdreal/DND/Video (up to depth 2) for existing projects
-        let base = URL(fileURLWithPath: "/Users/mdreal/DND/Video")
+        // Also scan the default projects folder (up to depth 2) for existing projects
+        let base = AppPaths.defaultProjectsURL
         if let children = try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil) {
             for child in children where child.lastPathComponent != "remotion-editor" {
                 addDiscoveredIfProject(at: child, into: &items)
@@ -274,7 +274,7 @@ public final class EditorViewModel: ObservableObject {
         guard let codesURL = projectDirectory else { return }
         statusMessage = "Rebuilding preview bundle..."
         Task.detached { [weak self] in
-            let rebuilt = ProjectStore().rebuildPlayerBundleIfNeeded(codesURL: codesURL, force: true)
+            let rebuildResult = ProjectStore().rebuildPlayerBundle(codesURL: codesURL, force: true)
             await MainActor.run {
                 guard let self else { return }
                 if let reloaded = try? self.store.load(from: codesURL) {
@@ -282,7 +282,7 @@ public final class EditorViewModel: ObservableObject {
                 }
                 self.webReloadTick += 1
                 self.projectRevision += 1
-                self.statusMessage = rebuilt ? "Preview synced with source code" : "Reloaded preview"
+                self.statusMessage = rebuildResult.rebuilt ? "Preview synced with source code" : "Preview rebuild failed: \(rebuildResult.errorMessage ?? "unknown error")"
             }
         }
     }

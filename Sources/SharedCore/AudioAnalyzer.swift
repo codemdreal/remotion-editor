@@ -23,6 +23,37 @@ public struct AudioAnalysisResult: Codable, Sendable {
 public final class AudioAnalyzer {
     public init() {}
 
+    /// Pure pause detection (20ms RMS windows) — unit-testable without audio files.
+    public static func detectPauses(samples: [Float], sampleRate: Double,
+                                    silenceThresholdDB: Float = -35.0,
+                                    minPauseDurationSec: Double = 0.22) -> [Double] {
+        guard sampleRate > 0, !samples.isEmpty else { return [] }
+        let windowSize = max(1, Int(sampleRate * 0.02))
+        let thresholdLinear = powf(10.0, silenceThresholdDB / 20.0)
+        var pauses: [Double] = []
+        var silentStartIdx: Int? = nil
+        var idx = 0
+        while idx < samples.count {
+            let end = min(samples.count, idx + windowSize)
+            var sumSq: Float = 0
+            for j in idx..<end { sumSq += samples[j] * samples[j] }
+            let rms = sqrtf(sumSq / Float(max(1, end - idx)))
+            if rms < thresholdLinear {
+                if silentStartIdx == nil { silentStartIdx = idx }
+            } else {
+                if let startIdx = silentStartIdx {
+                    let silentDur = Double(idx - startIdx) / sampleRate
+                    if silentDur >= minPauseDurationSec {
+                        pauses.append((Double(startIdx) + Double(idx)) * 0.5 / sampleRate)
+                    }
+                    silentStartIdx = nil
+                }
+            }
+            idx += windowSize
+        }
+        return pauses
+    }
+
     public func analyze(url: URL, targetPeakCount: Int = 240, silenceThresholdDB: Float = -35.0, minPauseDurationSec: Double = 0.22) throws -> AudioAnalysisResult {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
@@ -57,36 +88,12 @@ public final class AudioAnalyzer {
             peaks.append(min(1.0, maxAmp))
         }
 
-        // Detect pauses using 20ms RMS windows
-        let windowSize = max(1, Int(sampleRate * 0.02))
-        let thresholdLinear = powf(10.0, silenceThresholdDB / 20.0)
-        var pauses: [Double] = []
-        var silentStartIdx: Int? = nil
-
-        var idx = 0
-        while idx < totalSamples {
-            let end = min(totalSamples, idx + windowSize)
-            var sumSq: Float = 0
-            for j in idx..<end {
-                let s = channelData[j]
-                sumSq += s * s
-            }
-            let rms = sqrtf(sumSq / Float(max(1, end - idx)))
-
-            if rms < thresholdLinear {
-                if silentStartIdx == nil { silentStartIdx = idx }
-            } else {
-                if let startIdx = silentStartIdx {
-                    let silentDur = Double(idx - startIdx) / sampleRate
-                    if silentDur >= minPauseDurationSec {
-                        let midpoint = (Double(startIdx) + Double(idx)) * 0.5 / sampleRate
-                        pauses.append(midpoint)
-                    }
-                    silentStartIdx = nil
-                }
-            }
-            idx += windowSize
-        }
+        let pauses = Self.detectPauses(
+            samples: Array(UnsafeBufferPointer(start: channelData, count: totalSamples)),
+            sampleRate: sampleRate,
+            silenceThresholdDB: silenceThresholdDB,
+            minPauseDurationSec: minPauseDurationSec
+        )
 
         return AudioAnalysisResult(
             durationSeconds: durationSeconds,
