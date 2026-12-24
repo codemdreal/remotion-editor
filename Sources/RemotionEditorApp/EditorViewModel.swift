@@ -44,6 +44,8 @@ public final class EditorViewModel: ObservableObject {
     @Published public var clearSelectionTick: Int = 0
     @Published public var cleanScript: String = ""
     @Published public var timedScript: String = ""
+    /// ElevenLabs version: plain text + [expression] tags, no timestamps.
+    @Published public var expressionScript: String = ""
     @Published public var scriptDirty: Bool = false
     @Published public var showScriptEditor: Bool = false
     @Published public private(set) var canUndo: Bool = false
@@ -323,6 +325,7 @@ public final class EditorViewModel: ObservableObject {
         let scripts = store.readScripts(rootURL: root)
         cleanScript = scripts.clean
         timedScript = scripts.timed
+        expressionScript = scripts.expression
         scriptDirty = false
     }
 
@@ -331,7 +334,8 @@ public final class EditorViewModel: ObservableObject {
     public func saveScript() {
         guard let root = projectRootDirectory else { return }
         do {
-            let needsResync = try store.saveEditedScript(cleanScript: cleanScript, rootURL: root)
+            let result = try store.saveEditedScriptDetailed(cleanScript: cleanScript, rootURL: root)
+            let needsResync = result.needsResync
             if let dir = projectDirectory, let reloaded = try? store.load(from: dir) {
                 project = reloaded
             }
@@ -341,7 +345,9 @@ public final class EditorViewModel: ObservableObject {
             recordUndoChange(label: "Edit Script")
             statusMessage = needsResync
                 ? "Script saved. Audio no longer matches — drop new audio in audio/ to re-sync."
-                : "Script saved (timestamps regenerated)"
+                : result.expressionPreserved
+                    ? "Script saved. Your hand-edited ElevenLabs expression version was kept as-is."
+                    : "Script saved (timestamps + ElevenLabs expression regenerated)"
         } catch {
             statusMessage = "Script save failed: \(error.localizedDescription)"
         }
@@ -350,7 +356,19 @@ public final class EditorViewModel: ObservableObject {
     public func copyCleanScript() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(cleanScript, forType: .string)
-        statusMessage = "Clean script copied — make audio from it, then drop it in audio/"
+        statusMessage = "Plain script copied — make audio from it, then drop it in audio/"
+    }
+
+    public func copyTimedScript() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(timedScript, forType: .string)
+        statusMessage = "Timestamped script copied"
+    }
+
+    public func copyExpressionScript() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(expressionScript, forType: .string)
+        statusMessage = "ElevenLabs expression script copied — paste it into ElevenLabs, then drop the audio in audio/"
     }
 
     public func copyAudioFolderPath() {
@@ -721,6 +739,7 @@ public final class EditorViewModel: ObservableObject {
                 _ = try? store.saveEditedScript(cleanScript: snapshot.cleanScript, rootURL: root)
                 let scripts = store.readScripts(rootURL: root)
                 timedScript = scripts.timed
+                expressionScript = scripts.expression
             }
             scriptDirty = false
         }

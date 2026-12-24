@@ -433,11 +433,20 @@ final class MCPHandler {
                     return textResult("Missing script text", isError: true)
                 }
                 let root = store.resolveDirectories(from: url).rootURL
-                let needsResync = try store.saveEditedScript(cleanScript: script, rootURL: root)
+                // version=expression saves hand-tuned ElevenLabs [tags] as-is.
+                if (args["version"]?.stringValue ?? "plain").lowercased() == "expression" {
+                    try store.saveExpressionScript(script, rootURL: root)
+                    await notifyGUIReload()
+                    return textResult("ElevenLabs expression script saved to scripts/voiceover-script-expression-elevenlabs.txt (kept as-is on future plain-script edits).")
+                }
+                let result = try store.saveEditedScriptDetailed(cleanScript: script, rootURL: root)
                 await notifyGUIReload()
-                return textResult(needsResync
-                    ? "Script saved (timestamps regenerated). WARNING: script changed after audio sync — state is waitingForAudio, re-sync with check_audio/wait_for_audio before rendering."
-                    : "Script saved to scripts/ (timestamps regenerated). State: waitingForAudio. Drop voiceover audio in \(store.audioDirectory(rootURL: root).path).")
+                let preserved = result.expressionPreserved
+                    ? " NOTE: hand-edited ElevenLabs expression version was preserved, not regenerated."
+                    : " Timestamped + ElevenLabs expression versions regenerated."
+                return textResult(result.needsResync
+                    ? "Script saved.\(preserved) WARNING: script changed after audio sync — state is waitingForAudio, re-sync with check_audio/wait_for_audio before rendering."
+                    : "Script saved to scripts/.\(preserved) State: waitingForAudio. Drop voiceover audio in \(store.audioDirectory(rootURL: root).path).")
 
             case "get_script":
                 guard let url = await resolveProjectURL(args) else {
@@ -445,7 +454,13 @@ final class MCPHandler {
                 }
                 let root = store.resolveDirectories(from: url).rootURL
                 let scripts = store.readScripts(rootURL: root)
-                return textResult("=== CLEAN ===\n\(scripts.clean)\n=== TIMED ===\n\(scripts.timed)")
+                switch (args["version"]?.stringValue ?? "all").lowercased() {
+                case "plain", "clean": return textResult(scripts.clean)
+                case "timestamped", "timed": return textResult(scripts.timed)
+                case "expression", "elevenlabs": return textResult(scripts.expression)
+                default:
+                    return textResult("=== PLAIN ===\n\(scripts.clean)\n=== TIMESTAMPED ===\n\(scripts.timed)\n=== EXPRESSION (ElevenLabs, [tags], no timestamps) ===\n\(scripts.expression)")
+                }
 
             case "check_audio":
                 guard let url = await resolveProjectURL(args) else {
@@ -770,12 +785,14 @@ final class MCPHandler {
             tool("sync_scenes_to_audio", "Automatically align scene durations to detected voiceover pauses.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
-            tool("set_script", "Save/replace the clean voiceover script (user-editable); timestamps regenerate. Editing after audio sync returns project to waitingForAudio.", [
+            tool("set_script", "Save/replace the plain voiceover script (user-editable); timestamped + ElevenLabs expression versions regenerate (a hand-edited expression version is preserved). version=expression instead saves hand-tuned ElevenLabs [expression] tags as-is, no timestamps. Editing after audio sync returns project to waitingForAudio.", [
                 "projectPath": .object(["type": .string("string")]),
-                "script": .object(["type": .string("string")])
+                "script": .object(["type": .string("string")]),
+                "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("expression")])])
             ], ["script"]),
-            tool("get_script", "Read clean + timestamped scripts from scripts/.", [
-                "projectPath": .object(["type": .string("string")])
+            tool("get_script", "Read scripts from scripts/: version=plain|timestamped|expression|all (default all). Expression = plain text + ElevenLabs [tags], no timestamps.", [
+                "projectPath": .object(["type": .string("string")]),
+                "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("timestamped"), .string("expression"), .string("all")])])
             ]),
             tool("check_audio", "Check audio/ folder for dropped voiceover; if present, retime scenes to its pauses, place SFX, state=audioSynced.", [
                 "projectPath": .object(["type": .string("string")])

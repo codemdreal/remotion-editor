@@ -3,6 +3,8 @@ import Foundation
 public struct GeneratedScripts: Sendable {
     public let withTimestamps: String
     public let cleanWithoutTimestamps: String
+    /// Plain text + ElevenLabs [expression] tags, no timestamps.
+    public let expressionForElevenLabs: String
 }
 
 public final class ScriptGenerator {
@@ -67,6 +69,7 @@ public final class ScriptGenerator {
         timedLines.append("")
 
         var cleanLines: [String] = []
+        var expressionLines: [String] = []
         var cursorSec = 0
 
         for (idx, beat) in beatFractions.enumerated() {
@@ -90,12 +93,15 @@ public final class ScriptGenerator {
             timedLines.append("")
 
             cleanLines.append(line)
+            let tag = ScriptExpression.beatTag(beatIndex: idx, line: line)
+            expressionLines.append(idx == beatFractions.count - 1 ? "[pause] \(tag) \(line)" : "\(tag) \(line)")
             cursorSec = endSec
         }
 
         return GeneratedScripts(
             withTimestamps: timedLines.joined(separator: "\n"),
-            cleanWithoutTimestamps: cleanLines.joined(separator: "\n\n") + "\n"
+            cleanWithoutTimestamps: cleanLines.joined(separator: "\n\n") + "\n",
+            expressionForElevenLabs: expressionLines.joined(separator: "\n\n") + "\n"
         )
     }
 

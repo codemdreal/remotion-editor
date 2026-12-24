@@ -370,9 +370,11 @@ public final class ProjectStore {
         ProjectAssets.syncAssetsToPublic(rootURL: rootURL, codesURL: codesURL)
         try save(project, to: codesURL)
 
-        // Generate two separate voiceover script files (with timestamps & clean without timestamps) if enabled
+        // Three voiceover script files: timestamped, plain, and the
+        // ElevenLabs expression version ([tags], no timestamps).
         let timedScriptPath = scriptsURL.appendingPathComponent("voiceover-script-with-timestamps.txt")
         let cleanScriptPath = scriptsURL.appendingPathComponent("voiceover-script-clean.txt")
+        let expressionScriptPath = scriptsURL.appendingPathComponent("voiceover-script-expression-elevenlabs.txt")
         if resolvedScriptSource == .aiGenerated {
             let generated = ScriptGenerator().generate(
                 projectName: projectName,
@@ -387,12 +389,15 @@ public final class ProjectStore {
             )
             try generated.withTimestamps.write(to: timedScriptPath, atomically: true, encoding: .utf8)
             try generated.cleanWithoutTimestamps.write(to: cleanScriptPath, atomically: true, encoding: .utf8)
+            try generated.expressionForElevenLabs.write(to: expressionScriptPath, atomically: true, encoding: .utf8)
         } else {
             let clean = userScript.trimmingCharacters(in: .whitespacesAndNewlines)
             let beats = ScriptBeats.beats(fromCleanScript: clean)
             try (clean.isEmpty ? "" : clean + "\n").write(to: cleanScriptPath, atomically: true, encoding: .utf8)
             try ScriptBeats.timedScript(projectName: projectName, beats: beats, targetDurationSeconds: effectiveDuration.planningSeconds, duration: effectiveDuration)
                 .write(to: timedScriptPath, atomically: true, encoding: .utf8)
+            try ScriptExpression.expressionScript(fromCleanScript: clean)
+                .write(to: expressionScriptPath, atomically: true, encoding: .utf8)
         }
 
         let langSummary = activeLangs.map { "\($0.displayLabel): \($0.ratioPercent)%" }.joined(separator: ", ")
@@ -433,12 +438,12 @@ public final class ProjectStore {
         - `outputs/` — Rendered MP4 exports
         - `sample/` — Reference/sample video: the STYLE (motion, layout, pacing) comes from here — follow it closely, do not drop it. Never ship its branding/logo.
         - `assets/` — Files to USE in the video: your logo (`logo.svg`/`logo.png` replaces the sample's logo automatically), images, clips. Both rules together: sample style + your assets. Synced to `codes/public/assets/` on rebuild for `staticFile("assets/...")`
-        - `scripts/` — Voiceover scripts (`voiceover-script-with-timestamps.txt` and `voiceover-script-clean.txt`), editable
+        - `scripts/` — Voiceover scripts, three versions, editable: `voiceover-script-with-timestamps.txt`, `voiceover-script-clean.txt` (plain), `voiceover-script-expression-elevenlabs.txt` (plain + [expression] tags for ElevenLabs, no timestamps)
         - `audio/` — Drop the finished voiceover here (`voiceover.mp3` / `.wav`); the app detects it, retimes every scene to the real speech pauses, and only then unlocks rendering
 
         ## Flow (audio is the master clock)
         1. Script first (yours, or generated) — edit it freely in the app.
-        2. Make the audio from the clean script anywhere, drop it in `audio/`.
+        2. Make the audio anywhere (paste the ElevenLabs expression script into ElevenLabs, or use the plain script), drop it in `audio/`.
         3. Scenes auto-retime to the audio pauses; SFX cues are placed if enabled.
         4. Build/preview scenes, then render. Never render before audio sync.
         """
@@ -490,6 +495,7 @@ public final class ProjectStore {
         \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Script Topic (generate the script ABOUT this)**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")- When writing or updating scripts for the video:
           1. Write **`\(timedScriptPath.path)`** WITH `[MM:SS - MM:SS]` timestamps as a planning guide for the duration **\(effectiveDuration.displayLabel)** and scene cuts. \(effectiveDuration.agentInstruction)
           2. Write **`\(cleanScriptPath.path)`** WITHOUT timestamps, labels, or stage directions (pure spoken text ready for external TTS/voiceover generation).
+          3. Write **`\(expressionScriptPath.path)`** — the ElevenLabs version: the SAME plain spoken text with expression audio tags in square brackets before the sentence/phrase they colour, e.g. `[excited]`, `[curious]`, `[serious]`, `[sighs]`, `[whispers]`, `[laughs]`, `[confident]`, `[enthusiastic]`, `[warm]`, `[pause]`. NO timestamps in this file, ever. One or two tags per beat, matched to the emotion of that line; do not tag every sentence.
 
         ## Project Information
         - **Project Name**: \(projectName)
@@ -556,10 +562,27 @@ public final class ProjectStore {
         scriptsDirectory(rootURL: rootURL).appendingPathComponent("voiceover-script-clean.txt")
     }
 
-    public func readScripts(rootURL: URL) -> (timed: String, clean: String) {
+    public func expressionScriptURL(rootURL: URL) -> URL {
+        scriptsDirectory(rootURL: rootURL).appendingPathComponent("voiceover-script-expression-elevenlabs.txt")
+    }
+
+    public func readScripts(rootURL: URL) -> (timed: String, clean: String, expression: String) {
         let timed = (try? String(contentsOf: timedScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
         let clean = (try? String(contentsOf: cleanScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
-        return (timed, clean)
+        var expression = (try? String(contentsOf: expressionScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
+        // Older projects have no expression file yet: derive it on the fly.
+        if expression.isEmpty, !clean.isEmpty {
+            expression = ScriptExpression.expressionScript(fromCleanScript: clean)
+        }
+        return (timed, clean, expression)
+    }
+
+    /// Save a hand-edited ElevenLabs expression script as-is (manual tags).
+    public func saveExpressionScript(_ expression: String, rootURL: URL) throws {
+        let resolved = resolveDirectories(from: rootURL)
+        try FileManager.default.createDirectory(at: scriptsDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
+        let text = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+        try (text.isEmpty ? "" : text + "\n").write(to: expressionScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
     }
 
     /// Saves an edited clean script, regenerates the timestamped version from
@@ -568,8 +591,21 @@ public final class ProjectStore {
     /// Returns true when a re-sync is now required.
     @discardableResult
     public func saveEditedScript(cleanScript: String, rootURL: URL) throws -> Bool {
+        try saveEditedScriptDetailed(cleanScript: cleanScript, rootURL: rootURL).needsResync
+    }
+
+    /// As above, plus the ElevenLabs expression version: regenerated from the
+    /// new clean script UNLESS the existing expression file was hand-edited
+    /// (its spoken words differ from the previous clean script) — then it is
+    /// preserved untouched and `expressionPreserved` reports that, so the UI
+    /// can warn instead of silently overwriting manual tags.
+    @discardableResult
+    public func saveEditedScriptDetailed(
+        cleanScript: String, rootURL: URL
+    ) throws -> (needsResync: Bool, expressionPreserved: Bool) {
         let resolved = resolveDirectories(from: rootURL)
         var project = try load(from: resolved.codesURL)
+        let previous = readScripts(rootURL: resolved.rootURL)
         let clean = cleanScript.trimmingCharacters(in: .whitespacesAndNewlines)
         try FileManager.default.createDirectory(at: scriptsDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
         try (clean.isEmpty ? "" : clean + "\n").write(to: cleanScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
@@ -581,11 +617,22 @@ public final class ProjectStore {
             duration: project.composition.effectiveDuration
         ).write(to: timedScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
 
+        // Preserved when the file on disk differs at all from what we would
+        // auto-generate from the previous plain script (hand-tuned tags too).
+        let expressionPreserved = !previous.expression.isEmpty
+            && previous.expression.trimmingCharacters(in: .whitespacesAndNewlines)
+                != ScriptExpression.expressionScript(fromCleanScript: previous.clean)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !expressionPreserved {
+            try ScriptExpression.expressionScript(fromCleanScript: clean)
+                .write(to: expressionScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+        }
+
         let wasSynced = project.composition.effectiveFlowState == .audioSynced
             || project.composition.effectiveFlowState == .done
         project.composition.flowState = clean.isEmpty ? .scriptReady : .waitingForAudio
         try save(project, to: resolved.codesURL)
-        return wasSynced && !clean.isEmpty
+        return (wasSynced && !clean.isEmpty, expressionPreserved)
     }
 
     /// Newest voiceover file waiting in `<root>/audio/`, if any.

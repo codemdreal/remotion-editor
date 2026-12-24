@@ -225,7 +225,7 @@ public struct NewProjectSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.orange)
                         }
-                        Text("A timestamped + clean script is generated on this topic. You can edit it in the app before making audio.")
+                        Text("A timestamped, plain + ElevenLabs expression script is generated on this topic. You can edit it in the app before making audio.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -342,7 +342,7 @@ public struct NewProjectSheet: View {
                         Text("├── assets/      (Your logo/images/clips — used in video)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
-                        Text("├── scripts/     (Timed + clean script, editable)")
+                        Text("├── scripts/     (Timestamped + plain + ElevenLabs expression, editable)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.green)
                         Text("├── audio/       (Drop voiceover.mp3 here — master clock)")

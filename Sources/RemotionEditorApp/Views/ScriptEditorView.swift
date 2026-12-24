@@ -1,12 +1,16 @@
 import SwiftUI
 import SharedCore
 
-/// Editable script: clean version is the source of truth, the timestamped
-/// version regenerates on save. Flat solid colours, SF Symbols only.
+/// Editable script, three versions: plain (source of truth, editable),
+/// timestamped (regenerates on save), and ElevenLabs expression ([tags],
+/// no timestamps). Flat solid colours, SF Symbols only.
 public struct ScriptEditorView: View {
+    enum Version: String, CaseIterable {
+        case plain, timestamped, expression
+    }
     @ObservedObject var viewModel: EditorViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var showTimed = false
+    @State private var version: Version = .plain
     @State private var showResyncWarning = false
 
     public var body: some View {
@@ -16,7 +20,12 @@ public struct ScriptEditorView: View {
                     .font(.title3.bold())
                 FlowStatePill(state: viewModel.flowState)
                 Spacer()
-                Button("Copy Clean Script") { viewModel.copyCleanScript() }
+                Button {
+                    viewModel.copyExpressionScript()
+                } label: {
+                    Label("Copy for ElevenLabs", systemImage: "waveform")
+                }
+                .buttonStyle(.borderedProminent)
                 Button("Close") { dismiss() }
             }
 
@@ -26,20 +35,47 @@ public struct ScriptEditorView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Picker("Version", selection: $showTimed) {
-                Text("Clean (editable)").tag(false)
-                Text("With Timestamps").tag(true)
+            Picker("Version", selection: $version) {
+                Text("Plain (editable)").tag(Version.plain)
+                Text("With Timestamps").tag(Version.timestamped)
+                Text("Expression (ElevenLabs)").tag(Version.expression)
             }
             .pickerStyle(.segmented)
 
-            if showTimed {
+            if version == .timestamped {
                 ScrollView {
-                    Text(viewModel.timedScript.isEmpty ? "No timestamped script yet. Save the clean script to generate it." : viewModel.timedScript)
+                    Text(viewModel.timedScript.isEmpty ? "No timestamped script yet. Save the plain script to generate it." : viewModel.timedScript)
                         .font(.body.monospaced())
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
                 .frame(minHeight: 320)
+                HStack {
+                    Text("Planning guide for scene cuts. Never paste this into a voice tool.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Copy Timestamped Script") { viewModel.copyTimedScript() }
+                }
+            } else if version == .expression {
+                ScrollView {
+                    Text(viewModel.expressionScript.isEmpty ? "No expression script yet. Save the plain script to generate it." : viewModel.expressionScript)
+                        .font(.body)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(minHeight: 320)
+                HStack {
+                    Text("Plain text + [expression] tags, no timestamps. Paste into ElevenLabs.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Copy Plain Script") { viewModel.copyCleanScript() }
+                    Button {
+                        viewModel.copyExpressionScript()
+                    } label: {
+                        Label("Copy for ElevenLabs", systemImage: "waveform")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             } else {
                 TextEditor(text: Binding(
                     get: { viewModel.cleanScript },
@@ -48,7 +84,7 @@ public struct ScriptEditorView: View {
                 .font(.body)
                 .frame(minHeight: 320)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35)))
-                Text("One paragraph per scene beat. Saving regenerates timestamps from your words.")
+                Text("One paragraph per scene beat. Saving regenerates the timestamped and ElevenLabs expression versions from your words (a hand-edited expression version is kept).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -148,7 +184,9 @@ public struct WaitingForAudioBanner: View {
             }
             Spacer()
             Button("Edit Script") { viewModel.showScriptEditor = true }
-            Button("Copy Clean Script") { viewModel.copyCleanScript() }
+            Button("Copy for ElevenLabs") { viewModel.copyExpressionScript() }
+                .buttonStyle(.borderedProminent)
+            Button("Copy Plain Script") { viewModel.copyCleanScript() }
             Button("Copy Folder Path") { viewModel.copyAudioFolderPath() }
             Button("Check Now") { viewModel.checkAudioFolderForVoiceover() }
         }

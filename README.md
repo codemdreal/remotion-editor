@@ -2,6 +2,26 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover pause sync tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v2.0.0 — Three script versions (ElevenLabs expression)
+
+Every script now exists in **three versions** in `scripts/`:
+
+1. `voiceover-script-with-timestamps.txt` — `[MM:SS - MM:SS]` planning guide.
+2. `voiceover-script-clean.txt` — plain spoken text, no timestamps (editable,
+   source of truth).
+3. `voiceover-script-expression-elevenlabs.txt` — the same plain text with
+   ElevenLabs expression audio tags in square brackets before the
+   sentence/phrase they colour (`[excited]`, `[curious]`, `[serious]`,
+   `[sighs]`, `[whispers]`, `[laughs]`, `[confident]`, `[warm]`, `[pause]`),
+   **no timestamps**. Paste this one into ElevenLabs.
+
+The Script view has a tab per version and a prominent **Copy for ElevenLabs**
+button (also in the waiting-for-audio banner). Editing the plain script
+regenerates the timestamped + expression versions — unless the expression
+file was hand-edited, in which case it is preserved and the app says so.
+MCP: `get_script`/`set_script` take `version`
+(`plain`/`timestamped`/`expression`).
+
 ## v1.9.0 — Save, Add Audio, no Sync Audio button
 
 - **Save**: toolbar Save button + Cmd+S (File menu), with a saved/unsaved
@@ -43,9 +63,11 @@ what breaks sync, so the editor enforces this order:
    there, the AI must use those exact assets in the video, replacing the
    sample's logo/branding with the `assets/` logo/branding.
    This stage is script only; no video timing is final.
-2. **Edit the script** in the app (Script button). The clean version is the
-   source of truth; saving regenerates the timestamped version in `scripts/`.
-3. **Make audio anywhere** from the clean script and drop it in the project
+2. **Edit the script** in the app (Script button). The plain version is the
+   source of truth; saving regenerates the timestamped and ElevenLabs
+   expression versions in `scripts/` (three tabs in the Script view).
+3. **Make audio anywhere** — paste the expression version into ElevenLabs
+   (Copy for ElevenLabs button), or use the plain script — and drop it in the project
    `audio/` folder (`voiceover.mp3` / `.wav`). The app watches the folder,
    detects speech pauses, and retimes every scene from the real audio.
    SFX cues are placed over the voiceover when enabled: Whoosh at one-third
@@ -95,9 +117,10 @@ the text field's own undo.
 ## Features
 - **Native macOS NLE Timeline & Live Canvas**: Multi-track timeline (`V1` scenes + `A1..An` audio layers), drag-and-drop canvas positioning, and area selection synced to code.
 - **External Code & Scene Sync**: Automatically watches `codes/project.remotion.json`, `codes/src/projectData.json`, and `codes/src/*.{ts,tsx,json,css}`, re-bundling `public/player.js` with `esbuild` so the timeline preview matches rendered MP4s.
-- **Multi-Language Auto-Script Generation**: Generates paired voiceover scripts in `scripts/`:
+- **Multi-Language Auto-Script Generation**: Generates three voiceover script versions in `scripts/`:
   - `voiceover-script-with-timestamps.txt` (`[MM:SS - MM:SS]` aligned to target duration)
-  - `voiceover-script-clean.txt` (pure spoken text without timestamps for external TTS/voiceover tools)
+  - `voiceover-script-clean.txt` (plain spoken text, no timestamps)
+  - `voiceover-script-expression-elevenlabs.txt` (plain text + ElevenLabs `[expression]` tags, no timestamps)
   - Supports major world languages including **Bangla (`বাংলা`)** with customizable percentage ratios.
 - **Start From**: a template, OR **From my sample video (no template)** — give a new sample video and the AI analyses it (style, motion, layout, pacing) and builds scenes/code from scratch in that style, with your `assets/` logo/branding replacing the sample's. Sample file can be chosen at creation or dropped in `sample/` later.
 - **Reusable Templates**: Save any completed project as a reusable template for future videos.
@@ -198,7 +221,7 @@ MIT — see [LICENSE](LICENSE).
 - `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/` (style reference), `assets/` (logo/images to use), `scripts/`, `audio/`, `.mcp.json`, `AGENTS.md`, and `README.md`. Accepts `mode` (`template` default, or `fromSample` = no template, analyse `sample/` and build from scratch; optional `samplePath` copies the sample video in), `scriptSource` (`user`/`ai`), `topic` (**required when `scriptSource` is `ai`** — what the generated script is about), optional `scriptNotes` (angle/audience), `userScript`, and `sfxEnabled`.
 - `open_project` — Opens an existing project root or `codes/` directory.
 - `get_project_state` — Flow state, script source, SFX setting, `canRender`, audio folder, plus full project JSON.
-- `set_script` / `get_script` — Save/read the editable clean script; timestamps regenerate; editing after sync requires re-sync.
+- `set_script` / `get_script` — Save/read scripts by `version` (`plain`/`timestamped`/`expression`/`all`); plain edits regenerate timestamped + expression (hand-edited expression preserved); editing after sync requires re-sync.
 - `list_assets` / `list_sample` — List assets to use (with `staticFile` paths + detected logo) / sample reference files.
 - `check_audio` / `wait_for_audio` — Detect voiceover dropped in `audio/`, retime scenes to its pauses, place SFX, unlock rendering.
 - `list_scene_types` — Lists built-in scene types.
