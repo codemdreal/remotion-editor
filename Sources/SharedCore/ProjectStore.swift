@@ -439,12 +439,12 @@ public final class ProjectStore {
         - `sample/` — Reference/sample video: the STYLE (motion, layout, pacing) comes from here — follow it closely, do not drop it. Never ship its branding/logo.
         - `assets/` — Files to USE in the video: your logo (`logo.svg`/`logo.png` replaces the sample's logo automatically), images, clips. Both rules together: sample style + your assets. Synced to `codes/public/assets/` on rebuild for `staticFile("assets/...")`
         - `scripts/` — Voiceover scripts, three versions, editable: `voiceover-script-with-timestamps.txt`, `voiceover-script-clean.txt` (plain), `voiceover-script-expression-elevenlabs.txt` (plain + [expression] tags for ElevenLabs, no timestamps)
-        - `audio/` — Drop the finished voiceover here (`voiceover.mp3` / `.wav`); the app detects it, retimes every scene to the real speech pauses, and only then unlocks rendering
+        - `audio/` — Drop the finished voiceover here (`voiceover.mp3` / `.wav`); the app detects it, the app aligns it to the script with Whisper (word + sentence times in `alignment.json`), retimes scenes to sentence boundaries, and only then unlocks rendering
 
         ## Flow (audio is the master clock)
         1. Script first (yours, or generated) — edit it freely in the app.
         2. Make the audio anywhere (paste the ElevenLabs expression script into ElevenLabs, or use the plain script), drop it in `audio/`.
-        3. Scenes auto-retime to the audio pauses; SFX cues are placed if enabled.
+        3. The app Whisper-aligns voice to script: `alignment.json` holds every sentence (start/end) with word-by-word times inside. Scenes retime to sentence boundaries; SFX cues are placed if enabled.
         4. Build/preview scenes, then render. Never render before audio sync.
         """
         try readme.write(to: rootURL.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
@@ -523,7 +523,14 @@ public final class ProjectStore {
         Audio is the master clock. Never build final scene timing or render before real audio is synced — that is what breaks audio/video sync.
         1. **Script**: source = \(resolvedScriptSource.displayName). The script in `scripts/` is editable by the user in the app; respect their edited version, never overwrite it silently.
         2. **Audio**: the user drops the finished voiceover into `\(audioURL.path)` (`voiceover.mp3`/`.wav`). Check with the `check_audio` MCP tool; `wait_for_audio` blocks until it appears and syncs.
-        3. **Sync**: scene durations are derived from detected speech pauses in that audio (`sync_scenes_to_audio`). If the script is edited after sync, state returns to waiting-for-audio and re-sync is required.
+        3. **Sync + Align**: the app aligns the voice to the script with Whisper and writes `alignment.json` in the project root (copy in `audio/`). If the script is edited after sync, state returns to waiting-for-audio and re-sync + re-align are required.
+
+        ## Voice Alignment — alignment.json (MANDATORY when building scenes)
+        When the user says "video create করো" (create the video) after audio is synced, FIRST read `\(rootURL.path)/alignment.json` (or the `get_alignment` MCP tool). It contains BOTH levels:
+        - `sentences[]`: every script sentence with exact `start`/`end` seconds. **Scenes are bound to sentences** — a scene starts/ends only on a sentence boundary, never mid-sentence. Group whole sentences per scene; never split a sentence across scenes or let sentences scatter.
+        - `sentences[].words[]`: word-by-word `start`/`end` inside each sentence — use these for inner animation: kinetic text reveals, counters, highlights landing exactly on the spoken word.
+        - The script text in alignment.json is the truth (Whisper timings force-aligned onto it); if audio and script disagree, follow alignment.json.
+        - If alignment.json is missing, call `align_audio` MCP tool; if that fails, fall back to speech pauses and say so.
         4. **SFX**: \(sfxEnabled ? "enabled — Whoosh at one-third volume on scene changes, Tick on counters, Sting on the end card. NEVER Pop/Pop Strong." : "disabled for this project — add no SFX.")
         5. **Render**: only when project state is `audioSynced`/`done`. `render_video` refuses earlier states.
 
@@ -553,6 +560,82 @@ public final class ProjectStore {
 
     public func scriptsDirectory(rootURL: URL) -> URL { rootURL.appendingPathComponent("scripts") }
     public func audioDirectory(rootURL: URL) -> URL { rootURL.appendingPathComponent("audio") }
+
+    /// Whisper word+sentence alignment for the synced voiceover.
+    public func alignmentURL(rootURL: URL) -> URL {
+        rootURL.appendingPathComponent("alignment.json")
+    }
+
+    public func readAlignment(rootURL: URL) -> VoiceAlignment? {
+        guard let data = try? Data(contentsOf: alignmentURL(rootURL: rootURL)) else { return nil }
+        return try? JSONDecoder().decode(VoiceAlignment.self, from: data)
+    }
+
+    /// Writes alignment.json (project root + audio/ copy), retimes scenes
+    /// to sentence boundaries, re-places SFX, and makes sure the project
+    /// AGENTS.md tells the code editor to use it. Returns updated project.
+    @discardableResult
+    public func applyAlignment(_ alignment: VoiceAlignment, rootURL: URL) throws -> RemotionProject {
+        let resolved = resolveDirectories(from: rootURL)
+        var project = try load(from: resolved.codesURL)
+        let fps = max(1, project.composition.fps)
+        if project.scenes.isEmpty {
+            project.scenes = alignment.sentences.map { sentence in
+                SceneClip(type: .blankTitle,
+                          title: String(sentence.text.prefix(48)),
+                          transitionIn: TransitionSpec())
+            }
+            if !project.scenes.isEmpty {
+                project.scenes[0].transitionIn = TransitionSpec(type: .none, durationFrames: 0)
+            }
+        }
+        project.scenes = SentenceSceneRetiming.retime(
+            scenes: project.scenes, alignment: alignment, fps: fps)
+        if project.composition.effectiveSfxEnabled {
+            var tracks = project.audioTracks.filter { $0.kind != .sfx }
+            for cue in SfxPlanner.plan(scenes: project.scenes, fps: fps, enabled: true) {
+                tracks.append(AudioClip(
+                    name: "SFX \(cue.type.rawValue.capitalized)",
+                    filePath: cue.type.fileName,
+                    startFrame: cue.startFrame,
+                    durationFrames: fps,
+                    volume: cue.volume,
+                    kind: .sfx,
+                    sfxType: cue.type))
+            }
+            project.audioTracks = tracks
+        }
+        project.composition.flowState = .audioSynced
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(alignment)
+        try data.write(to: alignmentURL(rootURL: resolved.rootURL), options: .atomic)
+        try? FileManager.default.createDirectory(
+            at: audioDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
+        try? data.write(to: audioDirectory(rootURL: resolved.rootURL)
+            .appendingPathComponent("alignment.json"), options: .atomic)
+        ensureAlignmentInstruction(rootURL: resolved.rootURL)
+        try save(project, to: resolved.codesURL)
+        return project
+    }
+
+    /// Existing projects predate alignment.json: append the instruction to
+    /// their AGENTS.md once so the code editor knows to read it.
+    private func ensureAlignmentInstruction(rootURL: URL) {
+        let agentsURL = rootURL.appendingPathComponent("AGENTS.md")
+        guard var text = try? String(contentsOf: agentsURL, encoding: .utf8),
+              !text.contains("alignment.json") else { return }
+        text += """
+
+        ## Voice Alignment — alignment.json (MANDATORY when building scenes)
+        When the user says "video create করো" (create the video) after audio is synced, FIRST read `\(rootURL.path)/alignment.json` (or the `get_alignment` MCP tool). It contains BOTH levels:
+        - `sentences[]`: every script sentence with exact `start`/`end` seconds. **Scenes are bound to sentences** — a scene starts/ends only on a sentence boundary, never mid-sentence. Group whole sentences per scene; never split a sentence across scenes or let sentences scatter.
+        - `sentences[].words[]`: word-by-word `start`/`end` inside each sentence — use these for inner animation: kinetic text reveals, counters, highlights landing exactly on the spoken word.
+        - The script text in alignment.json is the truth (Whisper timings force-aligned onto it); if audio and script disagree, follow alignment.json.
+        - If alignment.json is missing, call `align_audio` MCP tool; if that fails, fall back to speech pauses and say so.
+        """
+        try? text.write(to: agentsURL, atomically: true, encoding: .utf8)
+    }
     public func assetsDirectory(rootURL: URL) -> URL { ProjectAssets.assetsDirectory(rootURL: rootURL) }
     public func sampleDirectory(rootURL: URL) -> URL { ProjectAssets.sampleDirectory(rootURL: rootURL) }
     public func timedScriptURL(rootURL: URL) -> URL {

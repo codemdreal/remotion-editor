@@ -472,8 +472,9 @@ final class MCPHandler {
                     return textResult("No audio yet in \(store.audioDirectory(rootURL: root).path). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Drop voiceover.mp3/.wav there.")
                 }
                 let synced = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
+                let note = await attemptAlignment(root: root, voiceover: voiceover)
                 await notifyGUIReload()
-                return textResult("Audio found (\(voiceover.lastPathComponent)) and synced: \(synced.scenes.count) scenes retimed to speech pauses, \(synced.audioTracks.filter { $0.kind == .sfx }.count) SFX cues. State: audioSynced. Rendering unlocked.")
+                return textResult("Audio found (\(voiceover.lastPathComponent)) and synced: \(synced.scenes.count) scenes, \(synced.audioTracks.filter { $0.kind == .sfx }.count) SFX cues. State: audioSynced. Rendering unlocked. \(note)")
 
             case "wait_for_audio":
                 guard let url = await resolveProjectURL(args) else {
@@ -490,13 +491,43 @@ final class MCPHandler {
                         let size2 = (try? FileManager.default.attributesOfItem(atPath: voiceover.path)[.size] as? Int) ?? 0
                         if size1 == size2, size2 > 0 {
                             let synced = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
+                            let note = await attemptAlignment(root: root, voiceover: voiceover)
                             await notifyGUIReload()
-                            return textResult("Audio arrived (\(voiceover.lastPathComponent)) and synced: \(synced.scenes.count) scenes retimed. State: audioSynced.")
+                            return textResult("Audio arrived (\(voiceover.lastPathComponent)) and synced: \(synced.scenes.count) scenes retimed. State: audioSynced. \(note)")
                         }
                     }
                     try await Task.sleep(nanoseconds: 2_000_000_000)
                 }
                 return textResult("Timed out after \(Int(timeout))s waiting for audio in \(store.audioDirectory(rootURL: root).path). State unchanged.", isError: true)
+
+            case "align_audio":
+                guard let url = await resolveProjectURL(args) else {
+                    return textResult("No active project", isError: true)
+                }
+                let root = store.resolveDirectories(from: url).rootURL
+                let voiceover: URL
+                if let path = args["audioFilePath"]?.stringValue {
+                    voiceover = URL(fileURLWithPath: path)
+                } else if let found = store.findVoiceoverInAudioFolder(rootURL: root) {
+                    voiceover = found
+                } else {
+                    return textResult("No voiceover in \(store.audioDirectory(rootURL: root).path) — drop audio there first.", isError: true)
+                }
+                _ = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
+                let note = await attemptAlignment(root: root, voiceover: voiceover)
+                await notifyGUIReload()
+                return textResult(note)
+
+            case "get_alignment":
+                guard let url = await resolveProjectURL(args) else {
+                    return textResult("No active project", isError: true)
+                }
+                let root = store.resolveDirectories(from: url).rootURL
+                guard let data = try? Data(contentsOf: store.alignmentURL(rootURL: root)),
+                      let text = String(data: data, encoding: .utf8) else {
+                    return textResult("No alignment.json yet — sync audio first, then align_audio. First run downloads the Whisper small model (~460 MB) once.", isError: true)
+                }
+                return textResult(text)
 
             case "list_assets", "list_sample":
                 guard let url = await resolveProjectURL(args) else {
@@ -684,6 +715,22 @@ final class MCPHandler {
         }
     }
 
+    /// Whisper word+sentence alignment after a sync. Never throws:
+    /// failure keeps pause sync and the note says so (honest fallback).
+    private func attemptAlignment(root: URL, voiceover: URL) async -> String {
+        let script = store.readScripts(rootURL: root).clean
+        do {
+            let alignment = try await WhisperEngine().align(
+                audioURL: voiceover, cleanScript: script) { _ in }
+            let project = try store.applyAlignment(alignment, rootURL: root)
+            return "Whisper aligned \(alignment.sentences.count) sentences (word + sentence times in alignment.json); \(project.scenes.count) scenes bound to sentence boundaries."
+        } catch {
+            let message = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+            return "Alignment note: \(message)"
+        }
+    }
+
     private func toolDefinitions() -> JSONValue {
         func tool(_ name: String, _ desc: String, _ props: [String: JSONValue], _ required: [String] = []) -> JSONValue {
             .object([
@@ -794,12 +841,19 @@ final class MCPHandler {
                 "projectPath": .object(["type": .string("string")]),
                 "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("timestamped"), .string("expression"), .string("all")])])
             ]),
-            tool("check_audio", "Check audio/ folder for dropped voiceover; if present, retime scenes to its pauses, place SFX, state=audioSynced.", [
+            tool("check_audio", "Check audio/ folder for dropped voiceover; if present, sync, Whisper-align word+sentence (alignment.json), retime scenes to sentence boundaries, place SFX, state=audioSynced.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
             tool("wait_for_audio", "Block until voiceover audio appears in audio/ (timeoutSeconds, default 600), then sync scenes to it.", [
                 "projectPath": .object(["type": .string("string")]),
                 "timeoutSeconds": .object(["type": .string("number")])
+            ]),
+            tool("align_audio", "Whisper-align the voiceover to the script: writes alignment.json with BOTH sentence start/end AND word-by-word times inside each sentence (script text is truth, misheard words still map to the right sentence), retimes scenes to sentence boundaries. First run downloads the Whisper small model (~460 MB) once into the app support folder, then offline. Falls back to pause sync with a clear note if Whisper is unavailable.", [
+                "projectPath": .object(["type": .string("string")]),
+                "audioFilePath": .object(["type": .string("string"), "description": .string("Optional; defaults to newest file in audio/")])
+            ]),
+            tool("get_alignment", "Read alignment.json: sentences[] {text,start,end,words[{word,start,end}]}. Scenes bind to sentence boundaries; word times drive inner animation. Read this before building scenes.", [
+                "projectPath": .object(["type": .string("string")])
             ]),
             tool("list_assets", "List assets/ files to USE in the video (logo/images/clips) with staticFile paths; assets/logo.* replaces the sample logo.", [
                 "projectPath": .object(["type": .string("string")])

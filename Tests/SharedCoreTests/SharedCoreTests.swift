@@ -596,4 +596,78 @@ extension SharedCoreTests {
         XCTAssertFalse(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/movie.mp4")))
         XCTAssertFalse(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/notes.txt")))
     }
+    // MARK: - Whisper word+sentence alignment (v2.1.0)
+
+    func testForcedAlignmentBothLevelsAndMisheardWord() {
+        let script = "Your workflow is broken. We fix it in seven days! Start today."
+        let sentences = ScriptSentences.split(script)
+        XCTAssertEqual(sentences.count, 3)
+        // Whisper mishears "workflow" as "work flow" and "seven" as "sever".
+        let heard = [
+            WhisperWord(text: "Your", start: 0.10, end: 0.30),
+            WhisperWord(text: "work", start: 0.32, end: 0.55),
+            WhisperWord(text: "flow", start: 0.56, end: 0.80),
+            WhisperWord(text: "is", start: 0.85, end: 0.95),
+            WhisperWord(text: "broken", start: 1.00, end: 1.45),
+            WhisperWord(text: "We", start: 1.80, end: 1.95),
+            WhisperWord(text: "fix", start: 2.00, end: 2.25),
+            WhisperWord(text: "it", start: 2.30, end: 2.40),
+            WhisperWord(text: "in", start: 2.45, end: 2.55),
+            WhisperWord(text: "sever", start: 2.60, end: 2.95),
+            WhisperWord(text: "days", start: 3.00, end: 3.35),
+            WhisperWord(text: "Start", start: 3.80, end: 4.10),
+            WhisperWord(text: "today", start: 4.15, end: 4.60),
+        ]
+        let aligned = ForcedAlignment.align(
+            scriptSentences: sentences, whisperWords: heard, audioDurationSec: 5.0)
+        XCTAssertEqual(aligned.count, 3)
+        // Script text is truth, misheard words keep script spelling.
+        XCTAssertEqual(aligned[0].text, "Your workflow is broken.")
+        XCTAssertEqual(aligned[0].words.map(\.word), ["Your", "workflow", "is", "broken."])
+        XCTAssertEqual(aligned[1].words.map(\.word),
+                       ["We", "fix", "it", "in", "seven", "days!"])
+        // Both levels: sentence bounds wrap their word times, in order.
+        for sentence in aligned {
+            XCTAssertEqual(sentence.start, sentence.words.first!.start, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(sentence.end, sentence.words.last!.end - 0.001)
+            for (a, b) in zip(sentence.words, sentence.words.dropFirst()) {
+                XCTAssertLessThanOrEqual(a.start, b.start)
+                XCTAssertLessThan(a.start, a.end)
+            }
+        }
+        XCTAssertLessThan(aligned[0].end, aligned[1].start + 0.5)
+        XCTAssertEqual(aligned[2].start, 3.80, accuracy: 0.01)
+    }
+
+    func testSentenceSceneRetimingCutsOnlyOnSentenceStarts() {
+        let alignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 12,
+            sentences: (0..<6).map { i in
+                AlignedSentence(
+                    text: "Sentence \(i).", start: Double(i) * 2, end: Double(i) * 2 + 1.8,
+                    words: [AlignedWord(word: "Sentence", start: Double(i) * 2, end: Double(i) * 2 + 0.9),
+                            AlignedWord(word: "\(i).", start: Double(i) * 2 + 0.9, end: Double(i) * 2 + 1.8)])
+            })
+        let scenes = (0..<3).map { _ in SceneClip(type: .blankTitle, title: "S", transitionIn: TransitionSpec(type: .none, durationFrames: 0)) }
+        let retimed = SentenceSceneRetiming.retime(scenes: scenes, alignment: alignment, fps: 30)
+        // 12.4s total, 3 scenes grouped 2 sentences each: ~4.13s scenes.
+        XCTAssertEqual(retimed[0].durationFrames, 120, accuracy: 2)
+        XCTAssertEqual(retimed[1].durationFrames, 120, accuracy: 2)
+        XCTAssertEqual(retimed.reduce(0) { $0 + $1.durationFrames }, 372, accuracy: 3)
+    }
+
+    func testWhisperJSONParsingMergesSubwords() {
+        let json = """
+        {"transcription":[{"text":" Hello world","offsets":{"from":0,"to":900},"tokens":[
+          {"text":"[_BEG_]","offsets":{"from":0,"to":0}},
+          {"text":" Hello","offsets":{"from":100,"to":400}},
+          {"text":" wor","offsets":{"from":450,"to":650}},
+          {"text":"ld","offsets":{"from":650,"to":900}}
+        ]}]}
+        """
+        let words = WhisperEngine.parseWhisperJSON(Data(json.utf8))
+        XCTAssertEqual(words.map(\.text), ["Hello", "world"])
+        XCTAssertEqual(words[1].start, 0.45, accuracy: 0.001)
+        XCTAssertEqual(words[1].end, 0.90, accuracy: 0.001)
+    }
 }

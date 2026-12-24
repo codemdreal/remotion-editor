@@ -1,6 +1,26 @@
 # Remotion Studio Mac
 
-A native macOS SwiftUI timeline editor, live Remotion player, voiceover pause sync tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
+A native macOS SwiftUI timeline editor, live Remotion player, voiceover Whisper word+sentence alignment tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
+
+## v2.1.0 — Whisper word + sentence alignment inside the app
+
+Add Audio now aligns the voice to the script automatically. The Whisper
+small model (~460 MB) downloads itself once into the app's support folder
+(progress bar + Cancel in the banner), then everything runs offline; the
+whisper.cpp CLI is found in Homebrew or installed by the app itself via
+Homebrew — nothing to install manually. If Whisper is unavailable, scenes
+fall back to pause sync and the app says so.
+
+Alignment keeps **both levels**: `alignment.json` in the project root
+(copy in `audio/`) holds every sentence with exact start/end **and** the
+word-by-word times inside it. The script text is the truth — Whisper
+timings are force-aligned onto the script sentences, so a misheard word
+still lands in the right sentence with the script's spelling. Scenes are
+bound to sentences (cuts only on sentence boundaries, undoable); word
+times drive inner animation. The generated project `AGENTS.md` orders the
+code editor to read `alignment.json` first when told to create the video.
+MCP: `align_audio`, `get_alignment`; `check_audio`/`wait_for_audio` align
+automatically after sync.
 
 ## v2.0.1 — Responsive toolbar at small window sizes
 

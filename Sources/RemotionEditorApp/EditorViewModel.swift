@@ -53,6 +53,10 @@ public final class EditorViewModel: ObservableObject {
     @Published public private(set) var undoActionLabel: String?
     @Published public private(set) var redoActionLabel: String?
     @Published public private(set) var saveStatus: ProjectSaveStatus = .unsaved
+    /// Whisper word+sentence alignment progress (v2.1.0).
+    @Published public private(set) var alignmentProgress: WhisperProgress = .idle
+    private let whisperEngine = WhisperEngine()
+    private var alignmentTask: Task<Void, Never>?
 
     /// Unsaved = edited script not yet saved, or a failed manifest write.
     /// Scene/inspector edits autosave immediately (see persistAndNotify).
@@ -398,10 +402,59 @@ public final class EditorViewModel: ObservableObject {
             saveStatus = .saved(at: Date(), autosave: true)
             webReloadTick += 1
             analyzeAllAudioTracks()
-            statusMessage = "Audio synced: \(project.scenes.count) scenes retimed to voiceover pauses"
+            statusMessage = "Audio synced — now aligning voice to script (word + sentence)…"
+            startAlignment(voiceoverURL: voiceover)
         } catch {
             statusMessage = "Audio sync failed: \(error.localizedDescription)"
         }
+    }
+
+    /// Whisper alignment (v2.1.0): runs automatically after the first
+    /// audio sync. Model downloads itself once (~460 MB, progress +
+    /// cancel in the banner), then offline. Success retimes scenes to
+    /// sentence boundaries (undoable) and writes alignment.json; failure
+    /// keeps the pause-based sync and says so plainly.
+    public func startAlignment(voiceoverURL: URL) {
+        guard let root = projectRootDirectory, alignmentTask == nil else { return }
+        let script = cleanScript
+        alignmentProgress = .transcribing
+        alignmentTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let alignment = try await self.whisperEngine.align(
+                    audioURL: voiceoverURL, cleanScript: script
+                ) { progress in
+                    Task { @MainActor in self.alignmentProgress = progress }
+                }
+                guard self.projectRootDirectory == root else {
+                    self.alignmentTask = nil
+                    self.alignmentProgress = .idle
+                    return
+                }
+                self.project = try self.store.applyAlignment(alignment, rootURL: root)
+                self.selectedSceneId = self.project.scenes.first?.id
+                self.projectRevision += 1
+                self.recordUndoChange(label: "Align Scenes to Voice")
+                self.saveStatus = .saved(at: Date(), autosave: true)
+                self.webReloadTick += 1
+                self.alignmentProgress = .done(sentences: alignment.sentences.count)
+                self.statusMessage = self.alignmentProgress.label
+            } catch {
+                let message = (error as? LocalizedError)?.errorDescription
+                    ?? error.localizedDescription
+                self.alignmentProgress = .failed(message)
+                self.statusMessage = message
+            }
+            self.alignmentTask = nil
+        }
+    }
+
+    public func cancelAlignment() {
+        whisperEngine.cancel()
+    }
+
+    public func dismissAlignmentBanner() {
+        if !alignmentProgress.isActive { alignmentProgress = .idle }
     }
 
     public func refreshAssetFiles() {
@@ -931,7 +984,7 @@ public final class EditorViewModel: ObservableObject {
         selectedAudioId = clip.id
         persistAndNotify(action: "Add Audio Track")
         statusMessage = flowState == .waitingForAudio || flowState == .scriptReady
-            ? "Added \(clip.name) to audio/ — scenes will retime to it once (Undo can revert)"
+            ? "Added \(clip.name) to audio/ — aligning voice to script, scenes retime once (Undo can revert)"
             : "Added audio \(clip.name) to audio/ (timeline unchanged)"
     }
 

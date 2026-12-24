@@ -46,6 +46,10 @@ public struct WorkspaceView: View {
                 WaitingForAudioBanner(viewModel: viewModel)
             }
 
+            if viewModel.alignmentProgress != .idle {
+                AlignmentBanner(viewModel: viewModel)
+            }
+
             Divider()
 
             // Main 3-Pane NLE Area. HSplitView dividers stay draggable;
@@ -304,4 +308,50 @@ public struct WorkspaceView: View {
         }
     }
 
+}
+
+// MARK: - Whisper alignment banner (v2.1.0)
+
+/// Flat solid banner: model download progress + Cancel on first audio,
+/// then transcribing, then done/failed with a dismiss button. Single-line
+/// text so small windows never wrap it into a ribbon.
+private struct AlignmentBanner: View {
+    @ObservedObject var viewModel: EditorViewModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: iconName)
+                .foregroundStyle(Color.accentColor)
+            Text(viewModel.alignmentProgress.label)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if case .downloadingModel(let fraction) = viewModel.alignmentProgress {
+                ProgressView(value: fraction)
+                    .frame(width: 160)
+            } else if viewModel.alignmentProgress.isActive {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Spacer()
+            if viewModel.alignmentProgress.isActive {
+                Button("Cancel") { viewModel.cancelAlignment() }
+                    .controlSize(.small)
+            } else {
+                Button("Dismiss") { viewModel.dismissAlignmentBanner() }
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private var iconName: String {
+        switch viewModel.alignmentProgress {
+        case .done: return "checkmark.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        default: return "waveform"
+        }
+    }
 }
