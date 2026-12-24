@@ -28,7 +28,7 @@ public struct AssetSidebarView: View {
                     // 1. Sample Folder (Strictly isolated to this project)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("SAMPLE (STYLE REFERENCE ONLY)")
+                            Text("SAMPLE (STYLE COMES FROM HERE)")
                                 .font(.caption2.bold())
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -100,7 +100,7 @@ public struct AssetSidebarView: View {
                         }
                         .padding(.horizontal, 12)
 
-                        Text("Drop your logo (logo.svg/png), images or clips here. Logo replaces the sample video's logo.")
+                        Text("Style follows the sample video; assets come from here. Drop your logo (logo.svg/png), images or clips — logo replaces the sample video's logo.")
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 12)

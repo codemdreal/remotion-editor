@@ -12,9 +12,11 @@ what breaks sync, so the editor enforces this order:
    is about) and accepts optional angle/notes; the topic is saved in the
    project, shown in the header and script view, and written into the
    generated `AGENTS.md` so an AI agent generates the script on that topic.
-   The generated `AGENTS.md` also mandates: **if files exist in `assets/`,
-   the AI must use those exact assets in the video**; `sample/` is style
-   reference only.
+   The generated `AGENTS.md` also mandates BOTH rules together: **style
+   comes from the `sample/` video** (follow its style/motion/layout/pacing,
+   do not drop it) **and assets come from `assets/`** — if files exist
+   there, the AI must use those exact assets in the video, replacing the
+   sample's logo/branding with the `assets/` logo/branding.
    This stage is script only; no video timing is final.
 2. **Edit the script** in the app (Script button). The clean version is the
    source of truth; saving regenerates the timestamped version in `scripts/`.
@@ -30,10 +32,15 @@ what breaks sync, so the editor enforces this order:
 
 Project states: `scriptReady → waitingForAudio → audioSynced → rendering → done`.
 
-## Project folders: sample/ vs assets/
-- `sample/` — reference/sample video you give to follow for **style only**
-  (pacing, typography, motion). Its branding/logo is never shipped.
-- `assets/` — files to **use in the video**: your logo, images, clips.
+## Project folders: sample/ vs assets/ (both rules together)
+- `sample/` — reference/sample video: **the style comes from here**. Follow
+  its style, motion, layout and pacing closely — do not forget or drop the
+  style. Its branding/logo is never shipped.
+- `assets/` — **the assets come from here**: files to use in the video —
+  your logo, images, clips. Where the sample shows another logo/branding,
+  the `assets/` logo/branding replaces it. Example: sample is a kinetic
+  promo with another company's logo and `assets/logo.svg` is yours — same
+  kinetic style as the sample, with your logo in place of theirs.
   Drop `logo.svg`/`logo.png` there and it automatically replaces the sample
   video's logo (`composition.logoPath`, rendered exactly as given, never
   redrawn). Assets sync to `codes/public/assets/` on rebuild, so scenes load

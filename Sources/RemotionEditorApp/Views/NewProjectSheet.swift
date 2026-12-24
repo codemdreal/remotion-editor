@@ -238,7 +238,7 @@ public struct NewProjectSheet: View {
                         Text("├── outputs/     (Rendered MP4 exports)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
-                        Text("├── sample/      (Reference video — style only)")
+                        Text("├── sample/      (Reference video — style comes from here)")
                         Text("├── assets/      (Your logo/images/clips — used in video)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)

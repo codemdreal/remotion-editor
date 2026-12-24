@@ -181,7 +181,7 @@ final class MCPHandler {
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders: sample/ = style reference only (never ship its branding), assets/ = your logo/images/clips to USE (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -675,7 +675,7 @@ final class MCPHandler {
             tool("list_assets", "List assets/ files to USE in the video (logo/images/clips) with staticFile paths; assets/logo.* replaces the sample logo.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
-            tool("list_sample", "List sample/ reference files (style only — never ship sample branding/logo).", [
+            tool("list_sample", "List sample/ reference files (style comes from the sample video — follow its style/motion/layout/pacing; never ship sample branding/logo, use assets/ branding instead).", [
                 "projectPath": .object(["type": .string("string")])
             ]),
             tool("get_selected_area", "Get the exact region, frame, source file, and elements currently selected by the user's mouse on the video canvas.", [

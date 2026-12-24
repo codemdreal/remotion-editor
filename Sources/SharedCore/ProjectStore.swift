@@ -390,8 +390,8 @@ public final class ProjectStore {
         ## Folders
         - `codes/` — Remotion project source, `project.remotion.json`, and assets
         - `outputs/` — Rendered MP4 exports
-        - `sample/` — Reference/sample video to follow for STYLE only. Never ship its branding/logo.
-        - `assets/` — Files to USE in the video: your logo (`logo.svg`/`logo.png` replaces the sample's logo automatically), images, clips. Synced to `codes/public/assets/` on rebuild for `staticFile("assets/...")`
+        - `sample/` — Reference/sample video: the STYLE (motion, layout, pacing) comes from here — follow it closely, do not drop it. Never ship its branding/logo.
+        - `assets/` — Files to USE in the video: your logo (`logo.svg`/`logo.png` replaces the sample's logo automatically), images, clips. Both rules together: sample style + your assets. Synced to `codes/public/assets/` on rebuild for `staticFile("assets/...")`
         - `scripts/` — Voiceover scripts (`voiceover-script-with-timestamps.txt` and `voiceover-script-clean.txt`), editable
         - `audio/` — Drop the finished voiceover here (`voiceover.mp3` / `.wav`); the app detects it, retimes every scene to the real speech pauses, and only then unlocks rendering
 
@@ -411,10 +411,12 @@ public final class ProjectStore {
         Before writing or modifying any video code in this workspace, you MUST read and follow:
         - Remotion best practices: follow the official Remotion documentation for compositions, sequences, and rendering.
 
-        ## Sample vs Assets (MANDATORY — read before building any scene)
-        - **FIRST, check `assets/` (`\(assetsURL.path)`) with the `list_assets` MCP tool. If assets exist there, you MUST use those exact files in the video** — the user's logo, images and clips. Do not substitute stock, AI-generated or sample media for an asset the user provided.
-        - `assets/logo.svg`/`logo.png` is the user's own logo and REPLACES the sample logo everywhere; composition `logoPath` points to it. Never AI-draw, redraw or recolor a logo.
-        - `sample/` (`\(sampleURL.path)`) = STYLE REFERENCE ONLY: follow its pacing, typography, motion, layout. **NEVER ship its branding** — if the sample shows another logo/brand, do NOT use it.
+        ## Sample vs Assets (MANDATORY — BOTH rules together, read before building any scene)
+        These two rules apply AT THE SAME TIME — never one instead of the other:
+        1. **STYLE comes from the sample video** (`sample/`, `\(sampleURL.path)`): follow its style, motion, layout, typography and pacing closely. Do NOT forget or drop the sample style just because assets are provided — the finished video must look and move like the sample.
+        2. **ASSETS come from `assets/`** (`\(assetsURL.path)`): FIRST check `assets/` with the `list_assets` MCP tool. **If assets exist there, you MUST use those exact files in the video** — the user's logo, images and clips. Do not substitute stock, AI-generated or sample media for an asset the user provided.
+        - Where the sample shows another logo/branding, REPLACE it with the `assets/` logo/branding: `assets/logo.svg`/`logo.png` is the user's own logo, composition `logoPath` points to it, and it replaces the sample logo everywhere. **NEVER ship the sample's branding**, and never AI-draw, redraw or recolor a logo.
+        - Example: the sample is a fast kinetic-typography promo carrying another company's logo, and `assets/` contains the user's `logo.svg` — rebuild the same kinetic style, pacing and layout as the sample, but with the user's `assets/logo.svg` in place of the sample logo. Same style, user's assets.
         - Use other assets (images/clips) via `staticFile("assets/<name>")`; they sync to `codes/public/assets/` on rebuild (`list_assets` MCP tool shows them).
         - **NEVER** copy scenes/themes from `video 1` or any other unrelated project directory.
         - Design every scene in `codes/src/scenes/` freshly to match the sample style and the target duration of **\(targetDurationSeconds) seconds**.
