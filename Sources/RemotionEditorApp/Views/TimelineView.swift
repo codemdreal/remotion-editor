@@ -25,14 +25,26 @@ public struct TimelineView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    viewModel.isPlaying.toggle()
+                    viewModel.togglePlayback()
                 } label: {
                     Image(systemName: viewModel.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.green)
                 }
                 .buttonStyle(.plain)
-                .keyboardShortcut(.space, modifiers: [])
+                // Not focusable: a focused button + spacebar would fire
+                // both the button action and the shortcut, toggling
+                // play twice and looking like Play does nothing.
+                .focusable(false)
+                .background {
+                    // Separate shortcut target so the spacebar path can
+                    // refuse to fire while the user is typing.
+                    Button("") { viewModel.togglePlaybackFromShortcut() }
+                        .keyboardShortcut(.space, modifiers: [])
+                        .focusable(false)
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                }
 
                 Text("\(formatTimecode(viewModel.currentFrame)) / \(formatTimecode(viewModel.project.totalDurationFrames))")
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))

@@ -396,4 +396,55 @@ extension SharedCoreTests {
         XCTAssertFalse(project.renderableScenes.contains { $0.type == .pricingCta })
         XCTAssertLessThan(project.totalDurationFrames, withCard)
     }
+
+    // MARK: Playback watchdog (v1.7.1 playhead freeze)
+    func testWatchdogRetriesThenGivesUpWhenFrameNeverAdvances() {
+        var dog = PlaybackWatchdog(stallThreshold: 1.0, maxRetries: 3)
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        dog.playbackStarted(at: t0, frame: 25)
+        // Inside the stall window: nothing.
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(0.5)), .none)
+        // Same frame re-reported is not progress.
+        dog.frameReported(25, at: t0.addingTimeInterval(0.9))
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(1.0)),
+                       .retryPlay(attempt: 1))
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(2.0)),
+                       .retryPlay(attempt: 2))
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(3.0)),
+                       .retryPlay(attempt: 3))
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(4.0)),
+                       .giveUp)
+    }
+
+    func testWatchdogStaysQuietWhileFramesAdvanceAndResetsRetries() {
+        var dog = PlaybackWatchdog(stallThreshold: 1.0, maxRetries: 3)
+        let t0 = Date(timeIntervalSince1970: 2_000)
+        dog.playbackStarted(at: t0, frame: 0)
+        dog.frameReported(30, at: t0.addingTimeInterval(0.5))
+        dog.frameReported(60, at: t0.addingTimeInterval(1.0))
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(1.9)), .none)
+        // Stall after real progress: retry counter starts from zero again.
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(2.0)),
+                       .retryPlay(attempt: 1))
+        // A retry that works clears the counter.
+        dog.frameReported(61, at: t0.addingTimeInterval(2.2))
+        XCTAssertEqual(dog.retryCount, 0)
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(3.0)), .none)
+    }
+
+    func testPlayerHostSyncDecision() {
+        XCTAssertFalse(PlayerHostSync.shouldSync(projectContent: "same", sharedContent: "same"))
+        XCTAssertTrue(PlayerHostSync.shouldSync(projectContent: "old bridge", sharedContent: "new bridge"))
+        XCTAssertFalse(PlayerHostSync.shouldSync(
+            projectContent: "// custom-player-host\nmine", sharedContent: "new bridge"))
+    }
+
+    func testWatchdogIgnoresPausedState() {
+        var dog = PlaybackWatchdog()
+        let t0 = Date(timeIntervalSince1970: 3_000)
+        dog.playbackStarted(at: t0, frame: 10)
+        dog.playbackStopped()
+        XCTAssertEqual(dog.evaluate(desiredPlaying: false, at: t0.addingTimeInterval(60)), .none)
+        XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(60)), .none)
+    }
 }

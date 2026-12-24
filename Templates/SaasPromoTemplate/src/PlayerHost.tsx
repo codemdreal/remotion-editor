@@ -1,3 +1,6 @@
+// App-owned bridge host (Swift <-> Remotion Player). The app refreshes
+// this file from Templates/shared on rebuild; add a "custom-player-host"
+// comment to opt out and keep a hand-customised version.
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Player, PlayerRef } from '@remotion/player';
@@ -23,6 +26,7 @@ declare global {
     __PENDING_PROJECT__?: DynamicProjectProps;
     __PENDING_FRAME__?: number;
     __PENDING_MODE__?: InteractionMode;
+    __PENDING_PLAYING__?: boolean;
     webkit?: {
       messageHandlers?: {
         remotionBridge?: {
@@ -57,8 +61,21 @@ window.seekToFrame = (frame: number) => {
 };
 
 window.setPlaying = (playing: boolean) => {
+  // Store it like project/frame/mode: a Play command that arrives
+  // before React mounts (or before the Player ref exists) must not
+  // be silently dropped — that desynced Swift (playing) from the
+  // player (paused) and froze the timeline playhead.
+  window.__PENDING_PLAYING__ = playing;
   if (applyPlayingFn) applyPlayingFn(playing);
 };
+
+const postToSwift = (msg: Record<string, unknown>) => {
+  window.webkit?.messageHandlers?.remotionBridge?.postMessage(msg);
+};
+
+window.addEventListener('error', (e) => {
+  postToSwift({ type: 'playerError', message: String(e.message || 'unknown error').slice(0, 200) });
+});
 
 window.setInteractionMode = (nextMode: InteractionMode) => {
   window.__PENDING_MODE__ = nextMode;
@@ -120,6 +137,67 @@ const PlayerHostApp: React.FC = () => {
     boxPx: MarqueeBox;
   } | null>(null);
 
+  // Desired state from Swift vs actual Player state. They desync when
+  // a command lands before mount, the ref is not set yet, or the
+  // browser blocks audio playback; reconcile() closes the gap and a
+  // short interval keeps retrying while playback is wanted.
+  const desiredPlayingRef = useRef<boolean>(window.__PENDING_PLAYING__ ?? false);
+  const detachPlayerListenersRef = useRef<(() => void) | null>(null);
+
+  const reconcilePlaying = () => {
+    const player = playerRef.current;
+    if (!player) return;
+    try {
+      if (desiredPlayingRef.current && !player.isPlaying()) {
+        player.play();
+      } else if (!desiredPlayingRef.current && player.isPlaying()) {
+        player.pause();
+      }
+    } catch (err) {
+      postToSwift({ type: 'playerError', message: String(err).slice(0, 200) });
+    }
+  };
+
+  // Callback ref: listeners attach to the actual Player instance
+  // whenever it (re)mounts, instead of once in an effect that may
+  // run while the ref is still null (no frameupdate = frozen playhead).
+  const setPlayerRef = (player: PlayerRef | null) => {
+    if (detachPlayerListenersRef.current) {
+      detachPlayerListenersRef.current();
+      detachPlayerListenersRef.current = null;
+    }
+    playerRef.current = player;
+    if (!player) return;
+
+    const onFrameUpdate = (e: { detail: { frame: number } }) => {
+      currentFrameRef.current = e.detail.frame;
+      postToSwift({ type: 'frameUpdate', frame: e.detail.frame });
+    };
+    const onPlay = () => postToSwift({ type: 'playbackState', playing: true, ended: false });
+    const onPause = () => postToSwift({ type: 'playbackState', playing: false, ended: false });
+    const onEnded = () => {
+      desiredPlayingRef.current = false;
+      window.__PENDING_PLAYING__ = false;
+      postToSwift({ type: 'playbackState', playing: false, ended: true });
+    };
+
+    player.addEventListener('frameupdate', onFrameUpdate);
+    player.addEventListener('play', onPlay);
+    player.addEventListener('pause', onPause);
+    player.addEventListener('ended', onEnded);
+    detachPlayerListenersRef.current = () => {
+      player.removeEventListener('frameupdate', onFrameUpdate);
+      player.removeEventListener('play', onPlay);
+      player.removeEventListener('pause', onPause);
+      player.removeEventListener('ended', onEnded);
+    };
+
+    if (typeof window.__PENDING_FRAME__ === 'number' && !desiredPlayingRef.current) {
+      player.seekTo(window.__PENDING_FRAME__);
+    }
+    reconcilePlaying();
+  };
+
   useEffect(() => {
     applyProjectFn = (p) => setProject(p);
     applyFrameFn = (f) => {
@@ -127,11 +205,8 @@ const PlayerHostApp: React.FC = () => {
       playerRef.current?.seekTo(f);
     };
     applyPlayingFn = (playing) => {
-      if (playing) {
-        playerRef.current?.play();
-      } else {
-        playerRef.current?.pause();
-      }
+      desiredPlayingRef.current = playing;
+      reconcilePlaying();
     };
     applyModeFn = (m) => setMode(m);
     applyClearSelFn = () => {
@@ -142,33 +217,32 @@ const PlayerHostApp: React.FC = () => {
     if (window.__PENDING_PROJECT__) {
       setProject(window.__PENDING_PROJECT__);
     }
-    if (typeof window.__PENDING_FRAME__ === 'number') {
+    if (typeof window.__PENDING_FRAME__ === 'number' && !desiredPlayingRef.current) {
       playerRef.current?.seekTo(window.__PENDING_FRAME__);
     }
+    // A Play pressed before mount is pending, not lost.
+    reconcilePlaying();
 
     // Notify Swift that React mounted and handlers are live
-    window.webkit?.messageHandlers?.remotionBridge?.postMessage({ type: 'playerReady' });
+    postToSwift({ type: 'playerReady' });
 
-    const player = playerRef.current;
-    if (!player) return;
+    // While playback is wanted but the Player is not actually
+    // playing (blocked audio, late ref, dropped command), keep
+    // nudging it. Swift's watchdog bounds the total wait and
+    // surfaces a stall instead of freezing silently.
+    const reconcileTimer = window.setInterval(() => {
+      if (desiredPlayingRef.current) reconcilePlaying();
+    }, 300);
 
-    const onFrameUpdate = (e: { detail: { frame: number } }) => {
-      currentFrameRef.current = e.detail.frame;
-      window.webkit?.messageHandlers?.remotionBridge?.postMessage({
-        type: 'frameUpdate',
-        frame: e.detail.frame,
-      });
-    };
-
-    player.addEventListener('frameupdate', onFrameUpdate);
     return () => {
-      player.removeEventListener('frameupdate', onFrameUpdate);
+      window.clearInterval(reconcileTimer);
       applyProjectFn = null;
       applyFrameFn = null;
       applyPlayingFn = null;
       applyModeFn = null;
       applyClearSelFn = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -396,7 +470,7 @@ const PlayerHostApp: React.FC = () => {
         }}
       >
         <Player
-          ref={playerRef}
+          ref={setPlayerRef}
           component={DynamicComposition}
           inputProps={project}
           durationInFrames={totalFrames}

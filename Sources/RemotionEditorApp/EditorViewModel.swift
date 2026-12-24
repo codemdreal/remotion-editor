@@ -157,6 +157,43 @@ public final class EditorViewModel: ObservableObject {
         projectDirectory != nil
     }
 
+    /// Single entry point for play/pause (button, spacebar). Starting
+    /// playback from the last frame rewinds first, so Play never looks
+    /// dead at the end of the timeline.
+    public func togglePlayback() {
+        if isPlaying {
+            isPlaying = false
+            return
+        }
+        if currentFrame >= max(0, project.totalDurationFrames - 1) {
+            currentFrame = 0
+        }
+        isPlaying = true
+    }
+
+    /// Spacebar path: never steal the space key while the user is
+    /// typing in a text field/editor.
+    public func togglePlaybackFromShortcut() {
+        if let responder = NSApp.keyWindow?.firstResponder,
+           responder is NSTextView || responder is NSTextField {
+            return
+        }
+        togglePlayback()
+    }
+
+    /// Player reported it reached the end (non-looping paths).
+    public func playbackEnded() {
+        isPlaying = false
+        currentFrame = max(0, project.totalDurationFrames - 1)
+    }
+
+    /// Watchdog gave up: the player never advanced. Resync the UI to
+    /// paused instead of showing a frozen playhead with a pause icon.
+    public func playbackStalled() {
+        isPlaying = false
+        statusMessage = "Preview did not start playing. Press Play again; if it stays frozen, reopen the project."
+    }
+
     public func closeProject() {
         isPlaying = false
         projectRootDirectory = nil

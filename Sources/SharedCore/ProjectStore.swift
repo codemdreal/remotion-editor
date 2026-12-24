@@ -708,7 +708,13 @@ public final class ProjectStore {
             return RebuildResult(rebuilt: false, errorMessage: "esbuild not found at \(esbuildBin.path). Run npm install in the project codes folder first.")
         }
 
-        var needsRebuild = force || !fm.fileExists(atPath: playerJS.path)
+        // PlayerHost.tsx is app-owned bridge code: refresh the
+        // project's copy from Templates/shared so bridge fixes
+        // (e.g. v1.7.1 playhead) reach existing projects.
+        let hostSynced = PlayerHostSync.syncProjectPlayerHost(
+            codesURL: codesURL, templatesRoot: AppPaths.templatesRootURL)
+
+        var needsRebuild = force || hostSynced || !fm.fileExists(atPath: playerJS.path)
         if !needsRebuild,
            let playerDate = (try? fm.attributesOfItem(atPath: playerJS.path)[.modificationDate]) as? Date {
             let srcDir = codesURL.appendingPathComponent("src")

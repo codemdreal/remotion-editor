@@ -62,7 +62,8 @@ remotion-editor/
 - **`Bridge/PlayerBridge.swift`**:
   - `WKWebView` loading `codes/public/player.html` (which loads `public/player.js` with `@remotion/player`).
   - Swift → JS: `window.updateProject(json)`, `window.seekToFrame(frame)`, `window.setPlaying(bool)`, `window.setInteractionMode('drag'|'select')`, `window.clearSelection()`.
-  - JS → Swift (`window.webkit.messageHandlers.remotionBridge.postMessage`): `playerReady`, `elementMoved`, `areaSelected` (writes `codes/selection.remotion.json`).
+  - JS → Swift (`window.webkit.messageHandlers.remotionBridge.postMessage`): `playerReady`, `frameUpdate`, `playbackState`, `playerError`, `elementMoved`, `areaSelected` (writes `codes/selection.remotion.json`).
+  - **Playback invariants (v1.7.1 playhead freeze)**: `mediaTypesRequiringUserActionForPlayback = []` (Swift-commanded play is not a page user gesture; default policy blocks the player's audio and Remotion's clock never advances). Every JS command is stored as pending in PlayerHost (`__PENDING_PLAYING__` etc.) so nothing is dropped before React mounts; PlayerHost keeps a desired-playing state and reconciles against `player.isPlaying()` every 300ms; listeners attach via callback ref, never once-in-effect. Swift side: `PlaybackWatchdog` (SharedCore) retries play if the frame does not advance for 1s, then resyncs UI to paused with a status message — never a silent frozen playhead. `src/PlayerHost.tsx` is app-owned: rebuild refreshes it from `Templates/shared/` (`PlayerHostSync`, opt out with a `custom-player-host` comment) so bridge fixes reach existing projects.
 
 ### C. `RemotionEditorMCP` (`Sources/RemotionEditorMCP/main.swift`)
 - Stdio JSON-RPC MCP server exposing:
