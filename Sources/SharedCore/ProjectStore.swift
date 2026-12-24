@@ -296,6 +296,17 @@ public final class ProjectStore {
             try? fm.removeItem(at: sampleVoice)
         }
 
+        // Templates without their own node_modules (e.g. SaasPromo) share the
+        // blank template's, so render never falls back to an npx download.
+        let codesNodeModules = codesURL.appendingPathComponent("node_modules")
+        if !fm.fileExists(atPath: codesNodeModules.path),
+           let blankTemplateURL,
+           fm.fileExists(atPath: blankTemplateURL.appendingPathComponent("node_modules").path) {
+            try? fm.createSymbolicLink(
+                at: codesNodeModules,
+                withDestinationURL: blankTemplateURL.appendingPathComponent("node_modules"))
+        }
+
         var project: RemotionProject
         if !fromSample && (templateKind == .seoPromo || customTemplateURL != nil) {
             let existingManifest = codesURL.appendingPathComponent(Self.manifestFilename)

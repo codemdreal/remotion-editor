@@ -268,4 +268,32 @@ extension SharedCoreTests {
         XCTAssertTrue(agents.contains("NO TEMPLATE"))
         XCTAssertTrue(agents.contains("FIRST analyse the sample video"))
     }
+
+    func testNodeResolverCandidateDirs() {
+        let dirs = NodeResolver.candidateBinDirs(home: "/Users/test")
+        XCTAssertTrue(dirs.contains("/opt/homebrew/bin"))
+        XCTAssertTrue(dirs.contains("/usr/local/bin"))
+        XCTAssertTrue(dirs.contains("/Users/test/.volta/bin"))
+        XCTAssertTrue(NodeResolver.augmentedPATH(home: "/Users/test").contains("/opt/homebrew/bin"))
+    }
+
+    func testRenderMissingNodeModulesSurfacesErrorNotHang() async {
+        // Empty project dir + fake home: must fail fast with a message,
+        // never hang at 0 frames.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("render-test-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let manager = RenderManager()
+        manager.noOutputTimeoutSeconds = 5
+        do {
+            _ = try await manager.render(projectDirectory: dir, compositionId: "MainVideo",
+                outputURL: dir.appendingPathComponent("outputs/out.mp4"),
+                browserExecutable: nil, totalFrames: 10) { _ in }
+            XCTFail("render without dependencies must throw")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("render.log"))
+            XCTAssertTrue(FileManager.default.fileExists(
+                atPath: dir.appendingPathComponent("outputs/render.log").path))
+        }
+    }
 }

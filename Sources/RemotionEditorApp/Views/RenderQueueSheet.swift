@@ -40,9 +40,21 @@ public struct RenderQueueSheet: View {
             }
 
             if let err = viewModel.renderProgress.errorMessage {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.red)
+                ScrollView {
+                    Text(err)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 160)
+            }
+
+            if let logPath = viewModel.renderProgress.logPath {
+                Button("Open render.log") {
+                    NSWorkspace.shared.open(URL(fileURLWithPath: logPath))
+                }
+                .buttonStyle(.bordered)
             }
 
             if let outputPath = viewModel.renderProgress.outputPath {

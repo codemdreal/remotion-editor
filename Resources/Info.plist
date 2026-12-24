@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>Remotion Studio</string>
+	<key>CFBundleDisplayName</key><string>Remotion Studio</string>
+	<key>CFBundleIdentifier</key><string>com.digi5.remotionstudio</string>
+	<key>CFBundleVersion</key><string>1.6.0</string>
+	<key>CFBundleShortVersionString</key><string>1.6.0</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleExecutable</key><string>RemotionEditorApp</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Remotion Studio opens and renders your video projects stored in Documents.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Remotion Studio opens and renders your video projects stored on the Desktop.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Remotion Studio uses sample videos and assets you pick from Downloads.</string>
+</dict>
+</plist>

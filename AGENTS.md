@@ -49,7 +49,7 @@ remotion-editor/
     - `voiceover-script-clean.txt`: Pure spoken text without timestamps or stage labels for external TTS/voiceover tools.
   - Supports 21+ major languages (`VideoLanguage.allMajor`), including Bangla (`bn` / `বাংলা`).
 - **`AudioAnalyzer.swift`**: Uses `AVFoundation` to compute waveform peaks, duration, and speech pause timestamps (`detectedPausesSec`).
-- **`RenderManager.swift`**: Runs `npx remotion render <compositionId> <outputPath> --codec <codec> --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` and parses frame progress.
+- **`RenderManager.swift`** (v1.6.0): resolves node via Homebrew//usr/local/nvm/volta/fnm/login-shell (GUI apps do not inherit Terminal PATH), runs the LOCAL `node_modules/@remotion/cli/remotion-cli.js` directly with node — never `npx` (interactive install prompt hangs at 0 frames when node_modules is missing; auto `npm install` instead). Termination handler installed before launch (fast-failing process must never hang the UI), stdin=/dev/null, CI=true, 180s no-output watchdog, full log at `outputs/render.log`, real error surfaced in UI. App bundle MUST include `Resources/Info.plist` (bundle id com.digi5.remotionstudio + folder usage descriptions) or TCC privacy prompts repeat every rebuild.
 - **`IPCBridge.swift`**: Local TCP/socket IPC server/client (`IPCServer`, `IPCClient`) allowing `RemotionEditorMCP` to command the running `RemotionEditorApp` GUI.
 
 ### B. `RemotionEditorApp` (`Sources/RemotionEditorApp/`)
