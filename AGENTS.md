@@ -1,56 +1,83 @@
 # Remotion Studio Mac — Architecture & AI Developer Guide
 
-This document explains how **Remotion Studio Mac** (`remotion-editor`) works so any AI agent or developer can understand the codebase and continue development from the current stage.
+This document explains how **Remotion Studio Mac** (`remotion-editor`) works internally so any AI agent or developer can understand the codebase, data flow, and invariants, and continue development from the current stage.
 
 ---
 
-## 1. Overview & Targets (`Package.swift`)
+## 1. Repository Layout
 
-The project is a Swift Package Manager (`Package.swift`) workspace with three targets:
-
-1. **`SharedCore`** (`Sources/SharedCore/`)
-   - **`ProjectModel.swift`**: Core `Codable` data models (`RemotionProject`, `CompositionSettings`, `SceneClip`, `AudioClip`, `TransitionSpec`, `SceneType`, `VideoLanguage`, `LanguageAllocation`, `CustomTemplateInfo`, `CanvasAreaSelection`).
-     - *Important invariant*: `SceneClip.id` and `AudioClip.id` are `String` (not `UUID`), and `SceneType` is a `RawRepresentable` struct so externally generated projects (with custom scene names like `"BinanceIntroScene"` or human-readable IDs like `"scene-01-intro"`) decode without failing.
-   - **`ProjectStore.swift`**: Reads/writes `project.remotion.json` and syncs `src/projectData.json`. Scaffolds new workspaces (`codes/`, `outputs/`, `sample/`, `scripts/`, `.mcp.json`, `AGENTS.md`, `README.md`), manages reusable templates (`listTemplates`, `saveAsTemplate`), and runs `esbuild` (`rebuildPlayerBundleIfNeeded`) to bundle `src/PlayerHost.tsx` → `public/player.js`.
-   - **`ScriptGenerator.swift`**: Generates paired voiceover scripts in `scripts/`:
-     - `voiceover-script-with-timestamps.txt` (`[MM:SS - MM:SS]` aligned to `targetDurationSeconds`)
-     - `voiceover-script-clean.txt` (pure spoken text without timestamps or labels for external TTS)
-     - Supports 21+ major languages (including Bangla `bn`) with proportional `LanguageAllocation` ratios.
-   - **`AudioAnalyzer.swift`**: Analyzes imported audio tracks for waveform peaks, duration, and speech pause timestamps.
-   - **`RenderManager.swift`**: Invokes `npx remotion render` using `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` and streams frame progress.
-   - **`IPCBridge.swift`**: Local TCP/socket IPC bridge between `RemotionEditorMCP` and the running `RemotionEditorApp` GUI.
-
-2. **`RemotionEditorApp`** (`Sources/RemotionEditorApp/`)
-   - **`App.swift` & `WorkspaceView.swift`**: Main macOS SwiftUI app window, menu commands, and 3-pane NLE layout (`AssetSidebarView`, `PreviewCanvasView`, `InspectorView`, `TimelineView`).
-   - **`EditorViewModel.swift`**: Central `@MainActor` state manager.
-     - Tracks `projectDirectory` (`codes/`), `projectRootDirectory`, `outputsDirectory`, `sampleDirectory`, `recentProjects`, and `availableTemplates`.
-     - Runs a 1.5s `diskWatchTimer` (`checkExternalDiskChanges()`) that detects external edits to `project.remotion.json`, `src/projectData.json`, and `src/*.{ts,tsx,json,css}`, automatically re-bundling `public/player.js` and reloading the timeline/canvas.
-   - **`Bridge/PlayerBridge.swift`**: `WKWebView` wrapper loading `public/player.html` + `public/player.js` (`@remotion/player`). Sends `window.updateProject`, `window.seekToFrame`, `window.setPlaying`, `window.setInteractionMode`, and receives `playerReady`, `elementMoved`, and `areaSelected` events.
-   - **`Views/WelcomeView.swift`**: Launch screen with **Create New Video Project**, **Open Existing Project...**, and **Recent & Workspace Projects** list.
-   - **`Views/NewProjectSheet.swift`**: Project creation modal with template picker, aspect ratio/resolution/fps, target duration, brand quick-start, and multi-language + ratio auto-script options.
-   - **`Views/RenderQueueSheet.swift`**: Render progress modal with **Save as Reusable Template** upon completion.
-
-3. **`RemotionEditorMCP`** (`Sources/RemotionEditorMCP/main.swift`)
-   - Stdio MCP server (`.build/release/remotion-editor-mcp`) exposing tools to AI agents:
-     - `create_project_from_template`, `open_project`, `get_project_state`, `list_scene_types`, `add_scene`, `update_scene`, `delete_scene`, `update_brand_props`, `import_audio`, `sync_scenes_to_audio`, `get_selected_area`, `rebuild_preview`, `seek_preview`, `save_as_template`, `render_video`.
+```
+remotion-editor/
+├── Package.swift                 # SwiftPM manifest (SharedCore, RemotionEditorApp, RemotionEditorMCP)
+├── Sources/
+│   ├── SharedCore/               # Shared models, project store, script generator, audio, render, IPC
+│   ├── RemotionEditorApp/        # Native macOS SwiftUI NLE app
+│   └── RemotionEditorMCP/        # Stdio MCP server for AI agents
+├── Templates/
+│   ├── BlankVideoTemplate/       # Clean 0-scene starter (holds shared node_modules)
+│   ├── SaasPromoTemplate/        # 10-scene SaaS promo starter
+│   └── <CustomTemplates>/        # User-saved templates via "Save as Template"
+├── Resources/                    # AppIcon.iconset & AppIcon-1024.png
+├── RemotionEditor.app/           # macOS .app bundle template
+├── README.md                     # Setup & MCP usage guide
+└── AGENTS.md                     # This file
+```
 
 ---
 
-## 2. Templates (`Templates/`)
+## 2. Targets & Core Modules (`Package.swift`)
 
-- **`Templates/BlankVideoTemplate/`**: Clean starter (0 scenes) used for blank projects.
-- **`Templates/SaasPromoTemplate/`**: 10-scene SaaS promo starter.
-- Custom templates saved via **Save as Template** are stored in `Templates/<TemplateName>/` (symlinking `node_modules` to `BlankVideoTemplate/node_modules`).
+### A. `SharedCore` (`Sources/SharedCore/`)
+- **`ProjectModel.swift`**:
+  - `RemotionProject`: Root manifest (`projectName`, `composition: CompositionSettings`, `scenes: [SceneClip]`, `audioTracks: [AudioClip]`).
+  - `CompositionSettings`: `id` (`"MainVideo"`), `width`, `height`, `fps`, `targetDurationSeconds`, `brandName`, `websiteUrl`, `headlineTag`, `ctaText`, `primaryColor`, `darkBgColor`, `lightBgColor`, `autoWriteScript`, `scriptTopic`, `languages: [LanguageAllocation]`.
+  - `SceneClip`: `id: String`, `type: SceneType`, `title: String`, `durationFrames: Int`, `transitionIn: TransitionSpec`, `props: [String: JSONValue]`, `elementOffsets: [String: ElementOffset]`.
+  - `AudioClip`: `id: String`, `label: String`, `filePath: String` (relative to `codes/public/`), `startFrame: Int`, `durationFrames: Int`, `volume: Double`, `detectedPausesSec: [Double]`.
+  - **Critical Invariants**:
+    - `SceneClip.id` and `AudioClip.id` are `String` (not `UUID`), and `SceneType` is a `RawRepresentable` struct. Externally generated projects (e.g. with `"scene-01-intro"` or `"BinanceIntroScene"`) decode cleanly.
+    - All `init(from:)` decoders use `decodeIfPresent` with safe defaults so partial manifests never fail to open.
+- **`ProjectStore.swift`**:
+  - `resolveDirectories(from:)`: Accepts either a project root (`<root>/`) or `<root>/codes/` and resolves `(rootURL, codesURL, outputsURL, sampleURL)`.
+  - `load(from:)` / `save(_:to:)`: Reads/writes `codes/project.remotion.json` and mirrors it to `codes/src/projectData.json`. If `src/projectData.json` was updated externally more recently than `project.remotion.json` (>1s), `load(from:)` honors `src/projectData.json`.
+  - `createStructuredProject(...)`: Scaffolds `<root>/` with `codes/`, `outputs/`, `sample/`, `scripts/`, `.mcp.json`, `AGENTS.md`, and `README.md`.
+  - `listTemplates(templatesRoot:)` & `saveAsTemplate(from:templatesRoot:templateName:)`: Lists and saves reusable templates in `Templates/`, symlinking `node_modules` to `Templates/BlankVideoTemplate/node_modules`.
+  - `rebuildPlayerBundleIfNeeded(codesURL:force:)`: Runs `codes/node_modules/.bin/esbuild src/PlayerHost.tsx --bundle --outfile=public/player.js --platform=browser --jsx=automatic --minify` whenever any `.ts/.tsx/.json/.css` in `src/` is newer than `public/player.js`.
+- **`ScriptGenerator.swift`**:
+  - Generates two files in `<root>/scripts/` when `autoWriteScript == true`:
+    - `voiceover-script-with-timestamps.txt`: `[MM:SS - MM:SS]` beats proportioned to `targetDurationSeconds` and `languages` ratios.
+    - `voiceover-script-clean.txt`: Pure spoken text without timestamps or stage labels for external TTS/voiceover tools.
+  - Supports 21+ major languages (`VideoLanguage.allMajor`), including Bangla (`bn` / `বাংলা`).
+- **`AudioAnalyzer.swift`**: Uses `AVFoundation` to compute waveform peaks, duration, and speech pause timestamps (`detectedPausesSec`).
+- **`RenderManager.swift`**: Runs `npx remotion render <compositionId> <outputPath> --codec <codec> --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"` and parses frame progress.
+- **`IPCBridge.swift`**: Local TCP/socket IPC server/client (`IPCServer`, `IPCClient`) allowing `RemotionEditorMCP` to command the running `RemotionEditorApp` GUI.
+
+### B. `RemotionEditorApp` (`Sources/RemotionEditorApp/`)
+- **`App.swift` & `WorkspaceView.swift`**: 3-pane NLE layout (`AssetSidebarView`, `PreviewCanvasView`, `InspectorView`, `TimelineView`) + `WelcomeView` when no project is open.
+- **`EditorViewModel.swift`**:
+  - Central `@MainActor` observable state.
+  - `diskWatchTimer` (1.5s interval) calls `checkExternalDiskChanges()` to detect external edits to `project.remotion.json`, `src/projectData.json`, or `src/*.{ts,tsx,json,css}`, re-bundling `public/player.js` and incrementing `projectRevision` + `webReloadTick`.
+  - Handles IPC commands: `ping`, `get_state`, `get_selection`, `open_project`, `reload_from_disk`, `rebuild_preview`, `seek`, `sync_audio`, `render`.
+- **`Bridge/PlayerBridge.swift`**:
+  - `WKWebView` loading `codes/public/player.html` (which loads `public/player.js` with `@remotion/player`).
+  - Swift → JS: `window.updateProject(json)`, `window.seekToFrame(frame)`, `window.setPlaying(bool)`, `window.setInteractionMode('drag'|'select')`, `window.clearSelection()`.
+  - JS → Swift (`window.webkit.messageHandlers.remotionBridge.postMessage`): `playerReady`, `elementMoved`, `areaSelected` (writes `codes/selection.remotion.json`).
+
+### C. `RemotionEditorMCP` (`Sources/RemotionEditorMCP/main.swift`)
+- Stdio JSON-RPC MCP server exposing:
+  - `create_project_from_template`, `open_project`, `get_project_state`, `list_scene_types`, `add_scene`, `update_scene`, `delete_scene`, `update_brand_props`, `import_audio`, `sync_scenes_to_audio`, `get_selected_area`, `rebuild_preview`, `seek_preview`, `save_as_template`, `render_video`.
 
 ---
 
 ## 3. Build, Install & Verify
 
 ```bash
-# 1. Build release binaries (RemotionEditorApp + remotion-editor-mcp)
+# 1. Install template dependencies (once)
+cd Templates/BlankVideoTemplate && npm install && cd ../..
+
+# 2. Build release binaries
 swift build -c release
 
-# 2. Package & install /Applications/Remotion Studio.app
+# 3. Package, sign & install /Applications/Remotion Studio.app
 cp -f .build/release/RemotionEditorApp RemotionEditor.app/Contents/MacOS/RemotionEditorApp
 codesign --force --deep --sign - RemotionEditor.app
 rm -rf "/Applications/Remotion Studio.app"
@@ -60,8 +87,7 @@ codesign --force --deep --sign - "/Applications/Remotion Studio.app"
 
 ---
 
-## 4. Current Stage
-
-- Release build (`swift build -c release`) compiles cleanly.
-- `Remotion Studio.app` is installed in `/Applications/Remotion Studio.app` and `remotion-editor-mcp` is at `.build/release/remotion-editor-mcp`.
-- External project decoding (`String` IDs, custom `SceneType`s), live disk-watcher sync, **Save as Template**, and **Multi-Language Auto-Script Generation** are all implemented and verified.
+## 4. Key Gotchas for Future Development
+- **Preview vs Render Color/Code Parity**: `Remotion Studio.app` renders the timeline preview via `codes/public/player.js`, whereas `npx remotion render` compiles `codes/src/` directly. Always ensure `rebuildPlayerBundleIfNeeded` runs after `src/` edits.
+- **Chrome Requirement**: Remotion rendering requires Google Chrome at `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`.
+- **Sandboxed / Release Binary**: `RemotionEditorMCP` is invoked at `.build/release/remotion-editor-mcp` by `.mcp.json` in generated projects. Rebuild `swift build -c release` after any `SharedCore` or `RemotionEditorMCP` changes.
