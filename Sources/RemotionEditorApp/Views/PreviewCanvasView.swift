@@ -12,6 +12,8 @@ public struct PreviewCanvasView: View {
                 Text("\(viewModel.project.composition.width)×\(viewModel.project.composition.height) • \(viewModel.project.composition.fps) fps")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(.quaternary.opacity(0.5), in: Capsule())

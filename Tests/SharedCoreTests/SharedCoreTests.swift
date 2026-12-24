@@ -563,6 +563,32 @@ extension SharedCoreTests {
         XCTAssertFalse(generated.expressionForElevenLabs.contains("00:"))
     }
 
+    func testToolbarModeBreakpoints() {
+        // Screenshot width (~1280) must NOT be full: that is where the
+        // project name wrapped vertically and buttons truncated.
+        XCTAssertEqual(ToolbarMode.mode(forWidth: 1280), .compact)
+        XCTAssertEqual(ToolbarMode.mode(forWidth: 1920), .full)
+        XCTAssertEqual(ToolbarMode.mode(forWidth: ToolbarMode.fullMinWidth), .full)
+        XCTAssertEqual(ToolbarMode.mode(forWidth: ToolbarMode.fullMinWidth - 1), .compact)
+        XCTAssertEqual(ToolbarMode.mode(forWidth: ToolbarMode.compactMinWidth), .compact)
+        XCTAssertEqual(ToolbarMode.mode(forWidth: ToolbarMode.compactMinWidth - 1), .iconOnly)
+        XCTAssertEqual(ToolbarMode.mode(forWidth: 1024), .iconOnly)
+
+        XCTAssertFalse(ToolbarMode.full.showsOverflowMenu)
+        XCTAssertTrue(ToolbarMode.compact.showsOverflowMenu)
+        XCTAssertTrue(ToolbarMode.iconOnly.showsOverflowMenu)
+        XCTAssertTrue(ToolbarMode.full.showsTopicAndSaveText)
+        XCTAssertFalse(ToolbarMode.compact.showsTopicAndSaveText)
+        XCTAssertTrue(ToolbarMode.compact.pillShowsText)
+        XCTAssertFalse(ToolbarMode.iconOnly.pillShowsText)
+        XCTAssertTrue(ToolbarMode.compact.saveShowsLabel)
+        XCTAssertFalse(ToolbarMode.iconOnly.saveShowsLabel)
+        XCTAssertLessThan(ToolbarMode.iconOnly.projectNameMaxWidth,
+                          ToolbarMode.compact.projectNameMaxWidth)
+        XCTAssertLessThan(ToolbarMode.compact.projectNameMaxWidth,
+                          ToolbarMode.full.projectNameMaxWidth)
+    }
+
     func testAudioImportSupportedExtensions() {
         XCTAssertTrue(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/voice.mp3")))
         XCTAssertTrue(AudioImport.isSupported(URL(fileURLWithPath: "/tmp/voice.WAV")))

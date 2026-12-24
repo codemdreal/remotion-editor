@@ -275,7 +275,7 @@ public struct AssetSidebarView: View {
                 .padding(.vertical, 12)
             }
         }
-        .frame(minWidth: 230, idealWidth: 255, maxWidth: 290)
+        .frame(minWidth: 200, idealWidth: 255, maxWidth: 290)
         .background(Color(nsColor: .windowBackgroundColor))
         .fileImporter(
             isPresented: $showAudioImporter,

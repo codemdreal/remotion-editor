@@ -2,6 +2,18 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover pause sync tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v2.0.1 — Responsive toolbar at small window sizes
+
+The top toolbar no longer breaks when the window is small: fixed height,
+project name and state pill stay on one line (tail-truncated, never
+wrapped letter-by-letter), and as width shrinks the toolbar sheds labels
+instead — secondary actions (New Video / Open Project / Open in
+Antigravity / Refresh Preview) move into a More (ellipsis) menu,
+Script/Add Audio become icon-only with tooltips, and in the narrowest
+mode Save and the state pill are icon-only too. Export MP4 always keeps
+its label. Window minimum is 1024x680; sidebar/inspector minimums are
+smaller so the preview keeps room.
+
 ## v2.0.0 — Three script versions (ElevenLabs expression)
 
 Every script now exists in **three versions** in `scripts/`:

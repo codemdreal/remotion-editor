@@ -57,7 +57,7 @@ remotion-editor/
 - **`IPCBridge.swift`**: Local TCP/socket IPC server/client (`IPCServer`, `IPCClient`) allowing `RemotionEditorMCP` to command the running `RemotionEditorApp` GUI.
 
 ### B. `RemotionEditorApp` (`Sources/RemotionEditorApp/`)
-- **`App.swift` & `WorkspaceView.swift`**: 3-pane NLE layout (`AssetSidebarView`, `PreviewCanvasView`, `InspectorView`, `TimelineView`) + `WelcomeView` when no project is open.
+- **`App.swift` & `WorkspaceView.swift`**: 3-pane NLE layout (`AssetSidebarView`, `PreviewCanvasView`, `InspectorView`, `TimelineView`) + `WelcomeView` when no project is open. **Responsive toolbar (v2.0.1)**: `ToolbarMode` (SharedCore, tested) picks full/compact/iconOnly from window width (full >=1580, compact >=1150); fixed 52pt height, every toolbar text single-line tail-truncated + buttons `fixedSize` — NEVER let the project name/state pill wrap vertically at small widths (Md Real screenshot 2026-12-24). Compact/iconOnly: New/Open/Antigravity/Refresh in More menu, Script/Add Audio icon-only, topic+save-status text hidden (dot+tooltip), iconOnly also Save+pill icon-only, Export always labelled. Window min 1024x680, sidebar min 200, inspector min 230. No autosave-every-edit setting — he explicitly declined it 2026-12-24, do not add.
 - **`EditorViewModel.swift`**:
   - Central `@MainActor` observable state.
   - `diskWatchTimer` (1.5s interval) calls `checkExternalDiskChanges()` to detect external edits to `project.remotion.json`, `src/projectData.json`, or `src/*.{ts,tsx,json,css}`, re-bundling `public/player.js` and incrementing `projectRevision` + `webReloadTick`.

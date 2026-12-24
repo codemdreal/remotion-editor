@@ -128,7 +128,12 @@ public struct ScriptEditorView: View {
 
 public struct FlowStatePill: View {
     public var state: ProjectFlowState
-    public init(state: ProjectFlowState) { self.state = state }
+    /// False in the narrowest toolbar mode: icon-only, still one line.
+    public var showsText: Bool
+    public init(state: ProjectFlowState, showsText: Bool = true) {
+        self.state = state
+        self.showsText = showsText
+    }
 
     private var color: Color {
         switch state {
@@ -150,13 +155,25 @@ public struct FlowStatePill: View {
     }
 
     public var body: some View {
-        Label(state.displayName, systemImage: icon)
-            .font(.caption.bold())
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(color)
-            .clipShape(Capsule())
+        // Never wraps (v2.0.1): at small widths the old pill compressed
+        // into a tall vertical capsule. Single line, intrinsic width,
+        // icon-only when the toolbar asks for it.
+        Group {
+            if showsText {
+                Label(state.displayName, systemImage: icon)
+                    .lineLimit(1)
+            } else {
+                Image(systemName: icon)
+            }
+        }
+        .font(.caption.bold())
+        .foregroundStyle(.white)
+        .padding(.horizontal, showsText ? 10 : 7)
+        .padding(.vertical, 4)
+        .background(color)
+        .clipShape(Capsule())
+        .fixedSize()
+        .help(state.displayName)
     }
 }
 
@@ -182,13 +199,18 @@ public struct WaitingForAudioBanner: View {
                         .truncationMode(.middle)
                 }
             }
-            Spacer()
-            Button("Edit Script") { viewModel.showScriptEditor = true }
-            Button("Copy for ElevenLabs") { viewModel.copyExpressionScript() }
-                .buttonStyle(.borderedProminent)
-            Button("Copy Plain Script") { viewModel.copyCleanScript() }
-            Button("Copy Folder Path") { viewModel.copyAudioFolderPath() }
-            Button("Check Now") { viewModel.checkAudioFolderForVoiceover() }
+            Spacer(minLength: 8)
+            // fixedSize: banner buttons truncate instead of squeezing the
+            // text column into a vertical ribbon at small widths.
+            Group {
+                Button("Edit Script") { viewModel.showScriptEditor = true }
+                Button("Copy for ElevenLabs") { viewModel.copyExpressionScript() }
+                    .buttonStyle(.borderedProminent)
+                Button("Copy Plain Script") { viewModel.copyCleanScript() }
+                Button("Copy Folder Path") { viewModel.copyAudioFolderPath() }
+                Button("Check Now") { viewModel.checkAudioFolderForVoiceover() }
+            }
+            .fixedSize()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)

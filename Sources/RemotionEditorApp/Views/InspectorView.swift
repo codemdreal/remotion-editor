@@ -38,7 +38,7 @@ public struct InspectorView: View {
                 .padding(14)
             }
         }
-        .frame(minWidth: 260, idealWidth: 290, maxWidth: 330)
+        .frame(minWidth: 230, idealWidth: 290, maxWidth: 330)
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
