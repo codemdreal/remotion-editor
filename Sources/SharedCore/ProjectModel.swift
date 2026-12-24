@@ -416,6 +416,8 @@ public struct AudioClip: Codable, Identifiable, Equatable, Sendable {
     public var durationFrames: Int
     public var volume: Double
     public var detectedPausesSec: [Double]
+    public var kind: AudioTrackKind
+    public var sfxType: SfxType?
 
     public init(
         id: String = UUID().uuidString,
@@ -424,7 +426,9 @@ public struct AudioClip: Codable, Identifiable, Equatable, Sendable {
         startFrame: Int = 0,
         durationFrames: Int = 0,
         volume: Double = 1.0,
-        detectedPausesSec: [Double] = []
+        detectedPausesSec: [Double] = [],
+        kind: AudioTrackKind = .voiceover,
+        sfxType: SfxType? = nil
     ) {
         self.id = id
         self.name = name
@@ -433,6 +437,8 @@ public struct AudioClip: Codable, Identifiable, Equatable, Sendable {
         self.durationFrames = durationFrames
         self.volume = volume
         self.detectedPausesSec = detectedPausesSec
+        self.kind = kind
+        self.sfxType = sfxType
     }
 
     public init(from decoder: Decoder) throws {
@@ -444,6 +450,8 @@ public struct AudioClip: Codable, Identifiable, Equatable, Sendable {
         self.durationFrames = (try? c.decodeIfPresent(Int.self, forKey: .durationFrames)) ?? 0
         self.volume = (try? c.decodeIfPresent(Double.self, forKey: .volume)) ?? 1.0
         self.detectedPausesSec = (try? c.decodeIfPresent([Double].self, forKey: .detectedPausesSec)) ?? []
+        self.kind = (try? c.decodeIfPresent(AudioTrackKind.self, forKey: .kind)) ?? .voiceover
+        self.sfxType = try? c.decodeIfPresent(SfxType.self, forKey: .sfxType)
     }
 }
 
@@ -596,6 +604,9 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var autoWriteScript: Bool?
     public var scriptTopic: String?
     public var languages: [LanguageAllocation]?
+    public var scriptSource: ScriptSource?
+    public var sfxEnabled: Bool?
+    public var flowState: ProjectFlowState?
 
     public init(
         id: String = "MainVideo",
@@ -612,7 +623,10 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         lightBgColor: String = "#F8FAFC",
         autoWriteScript: Bool? = false,
         scriptTopic: String? = nil,
-        languages: [LanguageAllocation]? = nil
+        languages: [LanguageAllocation]? = nil,
+        scriptSource: ScriptSource? = nil,
+        sfxEnabled: Bool? = nil,
+        flowState: ProjectFlowState? = nil
     ) {
         self.id = id
         self.width = width
@@ -629,6 +643,9 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.autoWriteScript = autoWriteScript
         self.scriptTopic = scriptTopic
         self.languages = languages
+        self.scriptSource = scriptSource
+        self.sfxEnabled = sfxEnabled
+        self.flowState = flowState
     }
 
     public init(from decoder: Decoder) throws {
@@ -648,7 +665,19 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.autoWriteScript = try? c.decodeIfPresent(Bool.self, forKey: .autoWriteScript)
         self.scriptTopic = try? c.decodeIfPresent(String.self, forKey: .scriptTopic)
         self.languages = try? c.decodeIfPresent([LanguageAllocation].self, forKey: .languages)
+        self.scriptSource = try? c.decodeIfPresent(ScriptSource.self, forKey: .scriptSource)
+        self.sfxEnabled = try? c.decodeIfPresent(Bool.self, forKey: .sfxEnabled)
+        self.flowState = try? c.decodeIfPresent(ProjectFlowState.self, forKey: .flowState)
     }
+
+    /// Effective workflow state; legacy projects with audio count as synced.
+    public var effectiveFlowState: ProjectFlowState {
+        flowState ?? .scriptReady
+    }
+    public var effectiveScriptSource: ScriptSource {
+        scriptSource ?? ((autoWriteScript ?? false) ? .aiGenerated : .userProvided)
+    }
+    public var effectiveSfxEnabled: Bool { sfxEnabled ?? true }
 }
 
 public struct RemotionProject: Codable, Equatable, Sendable {

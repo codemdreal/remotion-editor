@@ -83,3 +83,72 @@ final class SharedCoreTests: XCTestCase {
         XCTAssertTrue(AppPaths.blankTemplateURL.path.hasSuffix("BlankVideoTemplate"))
     }
 }
+
+// MARK: Audio-first workflow
+extension SharedCoreTests {
+    func testFlowStateRenderGateAndTransitions() {
+        XCTAssertFalse(ProjectFlowState.scriptReady.canRender)
+        XCTAssertFalse(ProjectFlowState.waitingForAudio.canRender)
+        XCTAssertTrue(ProjectFlowState.audioSynced.canRender)
+        XCTAssertTrue(ProjectFlowState.done.canRender)
+        XCTAssertTrue(ProjectFlowState.scriptReady.canTransition(to: .waitingForAudio))
+        XCTAssertTrue(ProjectFlowState.waitingForAudio.canTransition(to: .audioSynced))
+        XCTAssertFalse(ProjectFlowState.waitingForAudio.canTransition(to: .rendering))
+        XCTAssertFalse(ProjectFlowState.scriptReady.canTransition(to: .done))
+        XCTAssertTrue(ProjectFlowState.audioSynced.canTransition(to: .waitingForAudio)) // script edited
+    }
+
+    func testRetimeFromPausesFollowsAudio() {
+        let scenes = (0..<3).map { _ in SceneClip(type: .blankTitle, durationFrames: 300, transitionIn: TransitionSpec(type: .none, durationFrames: 0)) }
+        let retimed = SceneRetiming.retime(scenes: scenes, pauseTimestampsSec: [4.0, 9.0], audioDurationSec: 15, fps: 60)
+        XCTAssertEqual(retimed[0].durationFrames, 240)          // 0-4s
+        XCTAssertEqual(retimed[1].durationFrames, 300)          // 4-9s
+        XCTAssertEqual(retimed[2].durationFrames, Int(round(6.4 * 60))) // 9-15.4s incl tail
+    }
+
+    func testRetimeWithoutPausesSplitsProportionally() {
+        let scenes = [SceneClip(type: .blankTitle, durationFrames: 600, transitionIn: TransitionSpec(type: .none, durationFrames: 0)),
+                      SceneClip(type: .blankTitle, durationFrames: 600, transitionIn: TransitionSpec(type: .none, durationFrames: 0))]
+        let retimed = SceneRetiming.retime(scenes: scenes, pauseTimestampsSec: [], audioDurationSec: 20, fps: 30)
+        XCTAssertEqual(Double(retimed[0].durationFrames), Double(retimed[1].durationFrames), accuracy: 2)
+        XCTAssertEqual(Double(retimed.reduce(0) { $0 + $1.durationFrames }), 20.4 * 30, accuracy: 2)
+    }
+
+    func testSfxPlannerRules() {
+        var scenes = RemotionProject.defaultSeoScenes()
+        scenes[1].title = "Counter metric scene"
+        let cues = SfxPlanner.plan(scenes: scenes, fps: 60, enabled: true)
+        XCTAssertTrue(cues.contains { $0.type == .whoosh && abs($0.volume - 1.0 / 3.0) < 0.001 })
+        XCTAssertTrue(cues.contains { $0.type == .tick })
+        XCTAssertEqual(cues.filter { $0.type == .sting }.count, 1)
+        XCTAssertTrue(SfxPlanner.plan(scenes: scenes, fps: 60, enabled: false).isEmpty)
+        // Pop is not representable at all.
+        XCTAssertEqual(Set(SfxType.allCases.map(\.rawValue)), ["whoosh", "tick", "sting"])
+    }
+
+    func testUserScriptBeatsAndTimestamps() {
+        let script = "প্রথম লাইন এখানে।\n\nদ্বিতীয় অংশ একটু বড় করে লেখা হলো যাতে সময় বেশি পায়।\n\nশেষ কথা।"
+        let beats = ScriptBeats.beats(fromCleanScript: script)
+        XCTAssertEqual(beats.count, 3)
+        let timed = ScriptBeats.timedScript(projectName: "Demo", beats: beats, targetDurationSeconds: 30)
+        XCTAssertTrue(timed.contains("[00:00 -"))
+        XCTAssertTrue(timed.contains("প্রথম লাইন"))
+        let single = ScriptBeats.beats(fromCleanScript: "এক। দুই। তিন।")
+        XCTAssertEqual(single.count, 3)
+    }
+
+    func testWorkflowFieldsRoundTripAndLegacyDefaults() throws {
+        var project = RemotionProject(projectName: "Flow")
+        project.composition.scriptSource = .userProvided
+        project.composition.sfxEnabled = false
+        project.composition.flowState = .waitingForAudio
+        project.audioTracks = [AudioClip(name: "SFX Whoosh", filePath: "sfx/whoosh.wav", kind: .sfx, sfxType: .whoosh)]
+        let decoded = try JSONDecoder().decode(RemotionProject.self, from: JSONEncoder().encode(project))
+        XCTAssertEqual(decoded, project)
+        XCTAssertEqual(decoded.composition.effectiveFlowState, .waitingForAudio)
+
+        let legacy = try JSONDecoder().decode(RemotionProject.self, from: Data(#"{"projectName":"Old"}"#.utf8))
+        XCTAssertEqual(legacy.composition.effectiveFlowState, .scriptReady)
+        XCTAssertTrue(legacy.composition.effectiveSfxEnabled)
+    }
+}

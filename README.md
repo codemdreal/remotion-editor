@@ -2,6 +2,27 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover pause sync tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## Audio-First Flow (script → audio → video)
+Audio is the master clock. Making the video first and fitting audio after is
+what breaks sync, so the editor enforces this order:
+
+1. **New project settings first** — script source (you provide it, or the app
+   generates it with timestamps), SFX on/off, duration, languages, brand.
+   This stage is script only; no video timing is final.
+2. **Edit the script** in the app (Script button). The clean version is the
+   source of truth; saving regenerates the timestamped version in `scripts/`.
+3. **Make audio anywhere** from the clean script and drop it in the project
+   `audio/` folder (`voiceover.mp3` / `.wav`). The app watches the folder,
+   detects speech pauses, and retimes every scene from the real audio.
+   SFX cues are placed over the voiceover when enabled: Whoosh at one-third
+   volume on scene changes, Tick on counters, Sting on the end card.
+   Pop / Pop Strong are never used.
+4. **Build scenes, preview, render** — rendering stays locked until the
+   project state is `audioSynced`. Editing the script after sync warns and
+   returns the project to `waitingForAudio` for re-sync.
+
+Project states: `scriptReady → waitingForAudio → audioSynced → rendering → done`.
+
 ## Features
 - **Native macOS NLE Timeline & Live Canvas**: Multi-track timeline (`V1` scenes + `A1..An` audio layers), drag-and-drop canvas positioning, and area selection synced to code.
 - **External Code & Scene Sync**: Automatically watches `codes/project.remotion.json`, `codes/src/projectData.json`, and `codes/src/*.{ts,tsx,json,css}`, re-bundling `public/player.js` with `esbuild` so the timeline preview matches rendered MP4s.
@@ -104,9 +125,11 @@ sent by the MCP client as the `X-Remotion-Token` header.
 MIT — see [LICENSE](LICENSE).
 
 ### 2. Available MCP Tools
-- `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/`, `scripts/`, `.mcp.json`, `AGENTS.md`, and `README.md` with target duration, language ratios, and optional auto-generated scripts.
+- `create_project_from_template` — Scaffolds `codes/`, `outputs/`, `sample/`, `scripts/`, `audio/`, `.mcp.json`, `AGENTS.md`, and `README.md`. Accepts `scriptSource` (`user`/`ai`), `userScript`, and `sfxEnabled`.
 - `open_project` — Opens an existing project root or `codes/` directory.
-- `get_project_state` — Returns the current `RemotionProject` JSON state.
+- `get_project_state` — Flow state, script source, SFX setting, `canRender`, audio folder, plus full project JSON.
+- `set_script` / `get_script` — Save/read the editable clean script; timestamps regenerate; editing after sync requires re-sync.
+- `check_audio` / `wait_for_audio` — Detect voiceover dropped in `audio/`, retime scenes to its pauses, place SFX, unlock rendering.
 - `list_scene_types` — Lists built-in scene types.
 - `add_scene` / `update_scene` / `delete_scene` — Manage timeline scenes.
 - `update_brand_props` — Update brand name, URL, CTA, and theme colors.
@@ -115,4 +138,4 @@ MIT — see [LICENSE](LICENSE).
 - `rebuild_preview` — Re-bundle `public/player.js` and refresh the live editor preview.
 - `seek_preview` — Seek the editor playhead to a specific frame.
 - `save_as_template` — Save the current project as a reusable template.
-- `render_video` — Render the composition to MP4.
+- `render_video` — Render to MP4; refused until state is `audioSynced`/`done`.

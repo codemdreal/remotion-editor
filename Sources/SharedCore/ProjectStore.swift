@@ -104,7 +104,14 @@ public final class ProjectStore {
 
         let data = try Data(contentsOf: manifestURL)
         let decoder = JSONDecoder()
-        return try decoder.decode(RemotionProject.self, from: data)
+        var project = try decoder.decode(RemotionProject.self, from: data)
+        // Legacy projects (pre audio-first flow) with a voiceover track are
+        // treated as already synced so rendering is not locked forever.
+        if project.composition.flowState == nil,
+           project.audioTracks.contains(where: { $0.kind == .voiceover && $0.durationFrames > 0 }) {
+            project.composition.flowState = .audioSynced
+        }
+        return project
     }
 
     public func save(_ project: RemotionProject, to directoryURL: URL) throws {
@@ -228,7 +235,10 @@ public final class ProjectStore {
         ratioLabel: String,
         autoWriteScript: Bool = false,
         scriptTopic: String = "",
-        languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)]
+        languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)],
+        scriptSource: ScriptSource? = nil,
+        sfxEnabled: Bool = true,
+        userScript: String = ""
     ) throws -> RemotionProject {
         let fm = FileManager.default
         let sourceTemplate = customTemplateURL ?? (templateKind == .blank ? (blankTemplateURL ?? templateURL) : templateURL)
@@ -240,8 +250,9 @@ public final class ProjectStore {
         let outputsURL = rootURL.appendingPathComponent("outputs")
         let sampleURL = rootURL.appendingPathComponent("sample")
         let scriptsURL = rootURL.appendingPathComponent("scripts")
+        let audioURL = rootURL.appendingPathComponent("audio")
 
-        for dir in [rootURL, codesURL, outputsURL, sampleURL, scriptsURL] {
+        for dir in [rootURL, codesURL, outputsURL, sampleURL, scriptsURL, audioURL] {
             if !fm.fileExists(atPath: dir.path) {
                 try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             }
@@ -293,9 +304,16 @@ public final class ProjectStore {
         project.composition.height = height
         project.composition.fps = fps
         project.composition.targetDurationSeconds = targetDurationSeconds
-        project.composition.autoWriteScript = autoWriteScript
+        let resolvedScriptSource = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
+        project.composition.autoWriteScript = resolvedScriptSource == .aiGenerated
         project.composition.scriptTopic = scriptTopic
         project.composition.languages = activeLangs
+        project.composition.scriptSource = resolvedScriptSource
+        project.composition.sfxEnabled = sfxEnabled
+        // Script stage only: no video timing is final until real audio arrives.
+        let hasScript = resolvedScriptSource == .aiGenerated
+            || !userScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        project.composition.flowState = hasScript ? .waitingForAudio : .scriptReady
         if !brandName.isEmpty { project.composition.brandName = brandName }
         if !websiteUrl.isEmpty { project.composition.websiteUrl = websiteUrl }
         if !ctaText.isEmpty { project.composition.ctaText = ctaText }
@@ -304,7 +322,7 @@ public final class ProjectStore {
         // Generate two separate voiceover script files (with timestamps & clean without timestamps) if enabled
         let timedScriptPath = scriptsURL.appendingPathComponent("voiceover-script-with-timestamps.txt")
         let cleanScriptPath = scriptsURL.appendingPathComponent("voiceover-script-clean.txt")
-        if autoWriteScript {
+        if resolvedScriptSource == .aiGenerated {
             let generated = ScriptGenerator().generate(
                 projectName: projectName,
                 brandName: project.composition.brandName,
@@ -316,6 +334,12 @@ public final class ProjectStore {
             )
             try generated.withTimestamps.write(to: timedScriptPath, atomically: true, encoding: .utf8)
             try generated.cleanWithoutTimestamps.write(to: cleanScriptPath, atomically: true, encoding: .utf8)
+        } else {
+            let clean = userScript.trimmingCharacters(in: .whitespacesAndNewlines)
+            let beats = ScriptBeats.beats(fromCleanScript: clean)
+            try (clean.isEmpty ? "" : clean + "\n").write(to: cleanScriptPath, atomically: true, encoding: .utf8)
+            try ScriptBeats.timedScript(projectName: projectName, beats: beats, targetDurationSeconds: targetDurationSeconds)
+                .write(to: timedScriptPath, atomically: true, encoding: .utf8)
         }
 
         let langSummary = activeLangs.map { "\($0.displayLabel): \($0.ratioPercent)%" }.joined(separator: ", ")
@@ -342,14 +366,23 @@ public final class ProjectStore {
         - **Frame Rate**: \(fps) fps
         - **Target Video Length**: \(targetDurationSeconds)s (\(targetDurationSeconds * fps) frames)
         - **Languages**: \(langSummary)
-        - **Auto-Generated Scripts**: \(autoWriteScript ? "Yes (`scripts/`)" : "No")
+        - **Script Source**: \(resolvedScriptSource.displayName) (editable in the app / `scripts/`)
+        - **SFX**: \(sfxEnabled ? "On (Whoosh one-third volume, Tick, Sting — never Pop)" : "Off")
+        - **State**: \(project.composition.effectiveFlowState.displayName) — audio is the master clock
         - **Brand**: \(project.composition.brandName) (\(project.composition.websiteUrl))
 
         ## Folders
         - `codes/` — Remotion project source, `project.remotion.json`, and assets
         - `outputs/` — Rendered MP4 exports
         - `sample/` — Reference videos and source materials (ONLY follow samples in this folder)
-        - `scripts/` — Voiceover scripts (`voiceover-script-with-timestamps.txt` and `voiceover-script-clean.txt`)
+        - `scripts/` — Voiceover scripts (`voiceover-script-with-timestamps.txt` and `voiceover-script-clean.txt`), editable
+        - `audio/` — Drop the finished voiceover here (`voiceover.mp3` / `.wav`); the app detects it, retimes every scene to the real speech pauses, and only then unlocks rendering
+
+        ## Flow (audio is the master clock)
+        1. Script first (yours, or generated) — edit it freely in the app.
+        2. Make the audio from the clean script anywhere, drop it in `audio/`.
+        3. Scenes auto-retime to the audio pauses; SFX cues are placed if enabled.
+        4. Build/preview scenes, then render. Never render before audio sync.
         """
         try readme.write(to: rootURL.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
 
@@ -395,6 +428,14 @@ public final class ProjectStore {
         - **Dark Background**: `\(project.composition.darkBgColor)`
         - **Light Background**: `\(project.composition.lightBgColor)`
 
+        ## Audio-First Flow (MANDATORY ORDER)
+        Audio is the master clock. Never build final scene timing or render before real audio is synced — that is what breaks audio/video sync.
+        1. **Script**: source = \(resolvedScriptSource.displayName). The script in `scripts/` is editable by the user in the app; respect their edited version, never overwrite it silently.
+        2. **Audio**: the user drops the finished voiceover into `\(audioURL.path)` (`voiceover.mp3`/`.wav`). Check with the `check_audio` MCP tool; `wait_for_audio` blocks until it appears and syncs.
+        3. **Sync**: scene durations are derived from detected speech pauses in that audio (`sync_scenes_to_audio`). If the script is edited after sync, state returns to waiting-for-audio and re-sync is required.
+        4. **SFX**: \(sfxEnabled ? "enabled — Whoosh at one-third volume on scene changes, Tick on counters, Sting on the end card. NEVER Pop/Pop Strong." : "disabled for this project — add no SFX.")
+        5. **Render**: only when project state is `audioSynced`/`done`. `render_video` refuses earlier states.
+
         ## Remotion Studio Mac & Live Preview Sync
         1. **Visual Editor Sync**: This project is paired with `Remotion Studio.app` via `.mcp.json` (`remotion-editor` MCP server).
         2. **Keep Preview Color & Code 100% Synced with Render**:
@@ -413,6 +454,139 @@ public final class ProjectStore {
         """
         try agentsMd.write(to: rootURL.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
 
+        return project
+    }
+
+
+    // MARK: - Audio-first workflow
+
+    public func scriptsDirectory(rootURL: URL) -> URL { rootURL.appendingPathComponent("scripts") }
+    public func audioDirectory(rootURL: URL) -> URL { rootURL.appendingPathComponent("audio") }
+    public func timedScriptURL(rootURL: URL) -> URL {
+        scriptsDirectory(rootURL: rootURL).appendingPathComponent("voiceover-script-with-timestamps.txt")
+    }
+    public func cleanScriptURL(rootURL: URL) -> URL {
+        scriptsDirectory(rootURL: rootURL).appendingPathComponent("voiceover-script-clean.txt")
+    }
+
+    public func readScripts(rootURL: URL) -> (timed: String, clean: String) {
+        let timed = (try? String(contentsOf: timedScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
+        let clean = (try? String(contentsOf: cleanScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
+        return (timed, clean)
+    }
+
+    /// Saves an edited clean script, regenerates the timestamped version from
+    /// it, and moves the project back to waiting-for-audio if audio was
+    /// already synced (timing no longer matches the words).
+    /// Returns true when a re-sync is now required.
+    @discardableResult
+    public func saveEditedScript(cleanScript: String, rootURL: URL) throws -> Bool {
+        let resolved = resolveDirectories(from: rootURL)
+        var project = try load(from: resolved.codesURL)
+        let clean = cleanScript.trimmingCharacters(in: .whitespacesAndNewlines)
+        try FileManager.default.createDirectory(at: scriptsDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
+        try (clean.isEmpty ? "" : clean + "\n").write(to: cleanScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+        let beats = ScriptBeats.beats(fromCleanScript: clean)
+        try ScriptBeats.timedScript(
+            projectName: project.projectName,
+            beats: beats,
+            targetDurationSeconds: project.composition.targetDurationSeconds ?? 45
+        ).write(to: timedScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+
+        let wasSynced = project.composition.effectiveFlowState == .audioSynced
+            || project.composition.effectiveFlowState == .done
+        project.composition.flowState = clean.isEmpty ? .scriptReady : .waitingForAudio
+        try save(project, to: resolved.codesURL)
+        return wasSynced && !clean.isEmpty
+    }
+
+    /// Newest voiceover file waiting in `<root>/audio/`, if any.
+    public func findVoiceoverInAudioFolder(rootURL: URL) -> URL? {
+        let dir = audioDirectory(rootURL: rootURL)
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else {
+            return nil
+        }
+        let audioExts: Set<String> = ["mp3", "wav", "m4a", "aac", "aiff", "caf"]
+        let candidates = files.filter { audioExts.contains($0.pathExtension.lowercased()) && !$0.lastPathComponent.hasPrefix(".") }
+        return candidates.max { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da < db
+        }
+    }
+
+    /// Imports a voiceover file, retimes every scene from its real pauses,
+    /// (re)places SFX cues when enabled, and marks the project audioSynced.
+    /// This is the one place scene timing becomes final.
+    @discardableResult
+    public func syncProjectToVoiceover(rootURL: URL, voiceoverURL: URL) throws -> RemotionProject {
+        let resolved = resolveDirectories(from: rootURL)
+        var project = try load(from: resolved.codesURL)
+        let fps = max(1, project.composition.fps)
+
+        let publicDir = resolved.codesURL.appendingPathComponent("public")
+        try FileManager.default.createDirectory(at: publicDir, withIntermediateDirectories: true)
+        let destName = "voiceover.\(voiceoverURL.pathExtension.lowercased())"
+        let destURL = publicDir.appendingPathComponent(destName)
+        if voiceoverURL.standardizedFileURL != destURL.standardizedFileURL {
+            try? FileManager.default.removeItem(at: destURL)
+            try FileManager.default.copyItem(at: voiceoverURL, to: destURL)
+        }
+
+        let analysis = try AudioAnalyzer().analyze(url: destURL)
+        guard analysis.durationSeconds > 0 else {
+            throw ProjectStoreError.invalidManifest("Voiceover audio has zero duration: \(voiceoverURL.lastPathComponent)")
+        }
+
+        // No scenes yet: one starter scene per script beat.
+        if project.scenes.isEmpty {
+            let beats = ScriptBeats.beats(fromCleanScript: readScripts(rootURL: resolved.rootURL).clean)
+            let count = max(1, beats.count)
+            project.scenes = (0..<count).map { i in
+                SceneClip(
+                    type: .blankTitle,
+                    title: beats.indices.contains(i) ? String(beats[i].prefix(48)) : "Scene \(i + 1)",
+                    transitionIn: i == 0 ? TransitionSpec(type: .none, durationFrames: 0) : TransitionSpec()
+                )
+            }
+        }
+
+        project.scenes = SceneRetiming.retime(
+            scenes: project.scenes,
+            pauseTimestampsSec: analysis.pauseTimestampsSec,
+            audioDurationSec: analysis.durationSeconds,
+            fps: fps
+        )
+
+        // Replace voiceover + SFX tracks; keep music/other layers untouched.
+        var tracks = project.audioTracks.filter { $0.kind == .music || $0.kind == .other }
+        tracks.insert(AudioClip(
+            name: voiceoverURL.lastPathComponent,
+            filePath: destName,
+            startFrame: 0,
+            durationFrames: Int(round(analysis.durationSeconds * Double(fps))),
+            volume: 1.0,
+            detectedPausesSec: analysis.pauseTimestampsSec,
+            kind: .voiceover
+        ), at: 0)
+
+        if project.composition.effectiveSfxEnabled {
+            for cue in SfxPlanner.plan(scenes: project.scenes, fps: fps, enabled: true) {
+                tracks.append(AudioClip(
+                    name: "SFX \(cue.type.rawValue.capitalized)",
+                    filePath: cue.type.fileName,
+                    startFrame: cue.startFrame,
+                    durationFrames: fps,
+                    volume: cue.volume,
+                    kind: .sfx,
+                    sfxType: cue.type
+                ))
+            }
+        }
+        project.audioTracks = tracks
+        project.composition.flowState = .audioSynced
+        try save(project, to: resolved.codesURL)
         return project
     }
 

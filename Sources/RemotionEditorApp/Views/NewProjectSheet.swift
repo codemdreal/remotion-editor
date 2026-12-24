@@ -20,8 +20,11 @@ public struct NewProjectSheet: View {
     @State private var ctaText: String = "Get Started"
 
     // Auto-Script & Multi-Language Options
-    @State private var autoWriteScript: Bool = true
+    @State private var scriptSource: ScriptSource = .aiGenerated
+    @State private var sfxEnabled: Bool = true
+    @State private var userScript: String = ""
     @State private var scriptTopic: String = ""
+    private var autoWriteScript: Bool { scriptSource == .aiGenerated }
     @State private var selectedLanguages: [LanguageAllocation] = [
         LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)
     ]
@@ -111,12 +114,39 @@ public struct NewProjectSheet: View {
                     }
                 }
 
-                Section("Voiceover Script & Languages") {
-                    Toggle("Auto-write script (with & without timestamps)", isOn: $autoWriteScript)
-
-                    if autoWriteScript {
-                        TextField("Script Topic / Product Offer (optional)", text: $scriptTopic)
+                Section("Step 1 — Script (before any video)") {
+                    Picker("Script source", selection: $scriptSource) {
+                        ForEach(ScriptSource.allCases) { source in
+                            Text(source.displayName).tag(source)
+                        }
                     }
+                    .pickerStyle(.radioGroup)
+
+                    if scriptSource == .aiGenerated {
+                        TextField("Script Topic / Product Offer (optional)", text: $scriptTopic)
+                        Text("A timestamped + clean script is generated. You can edit it in the app before making audio.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("Paste your script. The app follows it exactly and adds timestamps.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextEditor(text: $userScript)
+                            .font(.body)
+                            .frame(minHeight: 90)
+                            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.35)))
+                    }
+
+                    Toggle("Add SFX over my audio (Whoosh / Tick / Sting)", isOn: $sfxEnabled)
+                    Text("Whoosh at one-third volume on scene changes. Pop sounds are never used.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text("Step 2: make audio from the script anywhere, drop it in the project audio/ folder. Scenes then retime to the real voice. Rendering stays locked until audio is synced.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Languages") {
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -204,9 +234,12 @@ public struct NewProjectSheet: View {
                         Text("├── sample/      (Reference videos & assets)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
-                        Text("├── scripts/     (Timed + clean voiceover script files)")
+                        Text("├── scripts/     (Timed + clean script, editable)")
                             .font(.caption2.monospaced())
-                            .foregroundStyle(autoWriteScript ? .green : .secondary)
+                            .foregroundStyle(.green)
+                        Text("├── audio/       (Drop voiceover.mp3 here — master clock)")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.green)
                         Text("├── .mcp.json    (Antigravity MCP pre-configured)")
                             .font(.caption2.monospaced())
                             .foregroundStyle(.green)
@@ -346,7 +379,10 @@ public struct NewProjectSheet: View {
                 ratioLabel: useCustomResolution ? "Custom" : aspectPreset.ratioLabel,
                 autoWriteScript: autoWriteScript,
                 scriptTopic: scriptTopic,
-                languages: selectedLanguages
+                languages: selectedLanguages,
+                scriptSource: scriptSource,
+                sfxEnabled: sfxEnabled,
+                userScript: userScript
             )
             if openInAntigravityAfterCreate {
                 viewModel.openInAntigravityIDE()

@@ -42,6 +42,7 @@ remotion-editor/
   - `createStructuredProject(...)`: Scaffolds `<root>/` with `codes/`, `outputs/`, `sample/`, `scripts/`, `.mcp.json`, `AGENTS.md`, and `README.md`.
   - `listTemplates(templatesRoot:)` & `saveAsTemplate(from:templatesRoot:templateName:)`: Lists and saves reusable templates in `Templates/`, symlinking `node_modules` to `Templates/BlankVideoTemplate/node_modules`.
   - `rebuildPlayerBundleIfNeeded(codesURL:force:)`: Runs `codes/node_modules/.bin/esbuild src/PlayerHost.tsx --bundle --outfile=public/player.js --platform=browser --jsx=automatic --minify` whenever any `.ts/.tsx/.json/.css` in `src/` is newer than `public/player.js`.
+- **`Workflow.swift`**: Audio-first flow — `ScriptSource` (user/ai), `ProjectFlowState` (`scriptReady → waitingForAudio → audioSynced → rendering → done`, render gated on `canRender`), `SceneRetiming` (scene durations derived from real audio pauses), `SfxPlanner` (Whoosh 1/3 volume on cuts, Tick on counters, Sting on end card; Pop is not representable), `ScriptBeats` (user/edited script → timed beats). `ProjectStore.saveEditedScript` regenerates timestamps and forces re-sync after post-sync edits; `syncProjectToVoiceover` is the one place scene timing becomes final.
 - **`ScriptGenerator.swift`**:
   - Generates two files in `<root>/scripts/` when `autoWriteScript == true`:
     - `voiceover-script-with-timestamps.txt`: `[MM:SS - MM:SS]` beats proportioned to `targetDurationSeconds` and `languages` ratios.
@@ -64,7 +65,7 @@ remotion-editor/
 
 ### C. `RemotionEditorMCP` (`Sources/RemotionEditorMCP/main.swift`)
 - Stdio JSON-RPC MCP server exposing:
-  - `create_project_from_template`, `open_project`, `get_project_state`, `list_scene_types`, `add_scene`, `update_scene`, `delete_scene`, `update_brand_props`, `import_audio`, `sync_scenes_to_audio`, `get_selected_area`, `rebuild_preview`, `seek_preview`, `save_as_template`, `render_video`.
+  - `create_project_from_template` (scriptSource/sfxEnabled/userScript), `open_project`, `get_project_state` (flow state + canRender), `set_script`, `get_script`, `check_audio`, `wait_for_audio`, `list_scene_types`, `add_scene`, `update_scene`, `delete_scene`, `update_brand_props`, `import_audio`, `sync_scenes_to_audio`, `get_selected_area`, `rebuild_preview`, `seek_preview`, `save_as_template`, `render_video` (refused before audioSynced).
 
 ---
 

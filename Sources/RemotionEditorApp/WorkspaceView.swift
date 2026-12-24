@@ -20,6 +20,9 @@ public struct WorkspaceView: View {
         .sheet(isPresented: $viewModel.showNewProjectSheet) {
             NewProjectSheet(viewModel: viewModel)
         }
+        .sheet(isPresented: $viewModel.showScriptEditor) {
+            ScriptEditorView(viewModel: viewModel)
+        }
     }
 
     private var editorWorkspace: some View {
@@ -39,6 +42,7 @@ public struct WorkspaceView: View {
                         .foregroundStyle(.green)
                     Text(viewModel.project.projectName)
                         .font(.headline)
+                    FlowStatePill(state: viewModel.flowState)
                 }
 
                 Spacer()
@@ -70,11 +74,17 @@ public struct WorkspaceView: View {
                 .help("Re-bundle codes/src into preview so timeline colors & animations match rendered MP4")
 
                 Button {
+                    viewModel.showScriptEditor = true
+                } label: {
+                    Label("Script", systemImage: "doc.text")
+                }
+                .help("View and edit the voiceover script")
+
+                Button {
                     viewModel.autoSyncScenesToAudio()
                 } label: {
                     Label("Sync Audio", systemImage: "waveform.path")
                 }
-                .disabled(viewModel.project.audioTracks.isEmpty)
 
                 Button {
                     exportVideoPanel()
@@ -83,10 +93,18 @@ public struct WorkspaceView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.green)
+                .disabled(!viewModel.flowState.canRender)
+                .help(viewModel.flowState.canRender
+                      ? "Render MP4"
+                      : "Locked until voiceover audio is synced (audio is the master clock)")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(Color(nsColor: .windowBackgroundColor))
+
+            if viewModel.flowState == .waitingForAudio || viewModel.flowState == .scriptReady {
+                WaitingForAudioBanner(viewModel: viewModel)
+            }
 
             Divider()
 

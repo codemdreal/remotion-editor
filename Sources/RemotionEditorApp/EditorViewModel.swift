@@ -40,6 +40,12 @@ public final class EditorViewModel: ObservableObject {
     @Published public var canvasToolMode: CanvasToolMode = .drag
     @Published public var activeSelection: CanvasAreaSelection?
     @Published public var clearSelectionTick: Int = 0
+    @Published public var cleanScript: String = ""
+    @Published public var timedScript: String = ""
+    @Published public var scriptDirty: Bool = false
+    @Published public var showScriptEditor: Bool = false
+    private var lastSeenVoiceoverPath: String?
+    private var lastSeenVoiceoverSize: Int = -1
 
     private let store = ProjectStore()
     private let analyzer = AudioAnalyzer()
@@ -141,6 +147,7 @@ public final class EditorViewModel: ObservableObject {
         if shouldReloadProject || playerChanged {
             updateTrackedDiskTimestamps(codesURL: codesURL)
         }
+        checkAudioFolderForVoiceover()
         refreshSampleFiles()
     }
 
@@ -245,7 +252,75 @@ public final class EditorViewModel: ObservableObject {
         }
         updateTrackedDiskTimestamps(codesURL: resolved.codesURL)
         refreshSampleFiles()
+        loadScriptsFromDisk()
         analyzeAllAudioTracks()
+    }
+
+    public var flowState: ProjectFlowState { project.composition.effectiveFlowState }
+    public var audioFolderURL: URL? { projectRootDirectory.map { store.audioDirectory(rootURL: $0) } }
+
+    public func loadScriptsFromDisk() {
+        guard let root = projectRootDirectory else { return }
+        let scripts = store.readScripts(rootURL: root)
+        cleanScript = scripts.clean
+        timedScript = scripts.timed
+        scriptDirty = false
+    }
+
+    /// Saves the edited script; timestamps regenerate. Editing after audio
+    /// sync warns and returns the project to waiting-for-audio.
+    public func saveScript() {
+        guard let root = projectRootDirectory else { return }
+        do {
+            let needsResync = try store.saveEditedScript(cleanScript: cleanScript, rootURL: root)
+            if let dir = projectDirectory, let reloaded = try? store.load(from: dir) {
+                project = reloaded
+            }
+            loadScriptsFromDisk()
+            projectRevision += 1
+            statusMessage = needsResync
+                ? "Script saved. Audio no longer matches — drop new audio in audio/ to re-sync."
+                : "Script saved (timestamps regenerated)"
+        } catch {
+            statusMessage = "Script save failed: \(error.localizedDescription)"
+        }
+    }
+
+    public func copyCleanScript() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(cleanScript, forType: .string)
+        statusMessage = "Clean script copied — make audio from it, then drop it in audio/"
+    }
+
+    public func copyAudioFolderPath() {
+        guard let url = audioFolderURL else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
+        statusMessage = "Audio folder path copied"
+    }
+
+    /// Folder watch: when a voiceover lands in audio/ and its size settles,
+    /// sync scenes to it automatically.
+    public func checkAudioFolderForVoiceover() {
+        guard let root = projectRootDirectory,
+              flowState == .waitingForAudio || flowState == .scriptReady,
+              let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) else { return }
+        let size = (try? FileManager.default.attributesOfItem(atPath: voiceover.path)[.size] as? Int) ?? 0
+        if lastSeenVoiceoverPath != voiceover.path || lastSeenVoiceoverSize != size {
+            lastSeenVoiceoverPath = voiceover.path
+            lastSeenVoiceoverSize = size
+            return // wait one tick for the copy to finish
+        }
+        do {
+            project = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
+            selectedSceneId = project.scenes.first?.id
+            projectRevision += 1
+            webReloadTick += 1
+            analyzeAllAudioTracks()
+            statusMessage = "Audio synced: \(project.scenes.count) scenes retimed to voiceover pauses"
+        } catch {
+            statusMessage = "Audio sync failed: \(error.localizedDescription)"
+        }
     }
 
     public func refreshSampleFiles() {
@@ -320,7 +395,10 @@ public final class EditorViewModel: ObservableObject {
         ratioLabel: String,
         autoWriteScript: Bool = false,
         scriptTopic: String = "",
-        languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)]
+        languages: [LanguageAllocation] = [LanguageAllocation(code: "en", name: "English", nativeName: "English", ratioPercent: 100)],
+        scriptSource: ScriptSource? = nil,
+        sfxEnabled: Bool = true,
+        userScript: String = ""
     ) throws {
         let created = try store.createStructuredProject(
             templateURL: Self.defaultTemplateURL,
@@ -339,7 +417,10 @@ public final class EditorViewModel: ObservableObject {
             ratioLabel: ratioLabel,
             autoWriteScript: autoWriteScript,
             scriptTopic: scriptTopic,
-            languages: languages
+            languages: languages,
+            scriptSource: scriptSource,
+            sfxEnabled: sfxEnabled,
+            userScript: userScript
         )
         self.projectRootDirectory = rootURL
         self.projectDirectory = rootURL.appendingPathComponent("codes")
@@ -356,6 +437,7 @@ public final class EditorViewModel: ObservableObject {
         recordRecentProject(name: name, rootURL: rootURL, width: width, height: height)
         updateTrackedDiskTimestamps(codesURL: rootURL.appendingPathComponent("codes"))
         refreshSampleFiles()
+        loadScriptsFromDisk()
         analyzeAllAudioTracks()
     }
 
@@ -572,47 +654,48 @@ public final class EditorViewModel: ObservableObject {
     }
 
     public func autoSyncScenesToAudio() {
-        let selected = project.audioTracks.first(where: { $0.id == selectedAudioId })
-        guard let audio = selected ?? project.audioTracks.first else {
-            statusMessage = "No audio track loaded to sync"
-            return
-        }
-        let pauses = audio.detectedPausesSec.sorted()
-        guard !pauses.isEmpty, !project.scenes.isEmpty else {
-            statusMessage = "No pauses detected in audio"
-            return
-        }
-
-        let fps = Double(project.composition.fps)
-        let totalAudioSec = Double(audio.durationFrames) / fps
-        // Build cut points from pauses (up to scenes.count - 1 cuts)
-        var boundaries: [Double] = [0.0]
-        for p in pauses where boundaries.count < project.scenes.count {
-            if p - (boundaries.last ?? 0) >= 2.0 {
-                boundaries.append(p)
+        // Prefer the audio/ folder voiceover (master clock) when present.
+        if let root = projectRootDirectory,
+           let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) {
+            do {
+                project = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
+                projectRevision += 1
+                webReloadTick += 1
+                analyzeAllAudioTracks()
+                statusMessage = "Synced \(project.scenes.count) scenes to voiceover pauses"
+            } catch {
+                statusMessage = "Audio sync failed: \(error.localizedDescription)"
             }
+            return
         }
-        while boundaries.count < project.scenes.count {
-            let last = boundaries.last ?? 0
-            boundaries.append(min(totalAudioSec, last + 3.5))
+        let selected = project.audioTracks.first(where: { $0.id == selectedAudioId })
+        guard let audio = selected ?? project.audioTracks.first(where: { $0.kind == .voiceover }) else {
+            statusMessage = "No voiceover yet — drop it in the audio/ folder"
+            return
         }
-        boundaries.append(max(totalAudioSec + 0.5, (boundaries.last ?? 0) + 3.0))
-
-        for i in 0..<project.scenes.count {
-            let startSec = boundaries[i]
-            let endSec = boundaries[i + 1]
-            let overlapSec = (i < project.scenes.count - 1 && project.scenes[i + 1].transitionIn.type != .none)
-                ? Double(project.scenes[i + 1].transitionIn.durationFrames) / fps
-                : 0.0
-            let durFrames = max(60, Int(round((endSec - startSec + overlapSec) * fps)))
-            project.scenes[i].durationFrames = durFrames
+        guard !project.scenes.isEmpty else {
+            statusMessage = "No scenes to sync"
+            return
         }
+        let fps = max(1, project.composition.fps)
+        project.scenes = SceneRetiming.retime(
+            scenes: project.scenes,
+            pauseTimestampsSec: audio.detectedPausesSec,
+            audioDurationSec: Double(audio.durationFrames) / Double(fps),
+            fps: fps
+        )
+        project.composition.flowState = .audioSynced
         persistAndNotify()
         statusMessage = "Synced \(project.scenes.count) scenes to voiceover pauses"
     }
 
     public func startRender(outputURL: URL, codec: String = "h264") {
         guard let dir = projectDirectory else { return }
+        guard flowState.canRender else {
+            statusMessage = "Render locked: finish script, drop voiceover in audio/, sync first"
+            return
+        }
+        project.composition.flowState = .rendering
         persistAndNotify()
         showRenderSheet = true
         let total = project.totalDurationFrames
@@ -631,7 +714,11 @@ public final class EditorViewModel: ObservableObject {
                         self?.renderProgress = prog
                     }
                 }
+                self.project.composition.flowState = .done
+                self.persistAndNotify()
             } catch {
+                self.project.composition.flowState = .audioSynced
+                self.persistAndNotify()
                 self.renderProgress.errorMessage = error.localizedDescription
                 self.renderProgress.isRendering = false
             }

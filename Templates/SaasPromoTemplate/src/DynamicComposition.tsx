@@ -39,6 +39,8 @@ export type DynamicAudioClip = {
   startFrame: number;
   durationFrames: number;
   volume: number;
+  kind?: 'voiceover' | 'sfx' | 'music' | 'other';
+  sfxType?: 'whoosh' | 'tick' | 'sting';
 };
 
 export type DynamicProjectProps = {
@@ -133,7 +135,8 @@ export const DynamicComposition: React.FC<DynamicProjectProps> = ({ projectName,
   return (
     <AbsoluteFill>
       {audioTracks.map((track) => {
-        const fileName = track.filePath.split('/').pop() || track.filePath;
+        // Keep subfolders (e.g. sfx/whoosh.wav); strip only leading slashes.
+        const fileName = track.filePath.replace(/^\/+/, '');
         return (
           <Sequence key={track.id} from={Math.max(0, track.startFrame)}>
             <Audio src={staticFile(fileName)} volume={track.volume ?? 1} />

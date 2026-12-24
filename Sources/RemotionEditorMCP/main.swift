@@ -48,7 +48,7 @@ final class MCPHandler {
                 "capabilities": .object(["tools": .object([:])]),
                 "serverInfo": .object([
                     "name": .string("remotion-editor-mcp"),
-                    "version": .string("1.0.0")
+                    "version": .string("1.2.0")
                 ])
             ])
             return RPCResponse(id: req.id, result: res, error: nil)
@@ -129,8 +129,12 @@ final class MCPHandler {
                 let brandName = args["brandName"]?.stringValue ?? "My Brand"
                 let websiteUrl = args["websiteUrl"]?.stringValue ?? "www.example.com"
                 let ctaText = args["ctaText"]?.stringValue ?? "Get Started"
-                let autoWriteScript = args["autoWriteScript"]?.boolValue ?? false
+                let scriptSource = ScriptSource(rawValue: args["scriptSource"]?.stringValue ?? "")
+                    ?? ((args["autoWriteScript"]?.boolValue ?? false) ? .aiGenerated : .userProvided)
+                let autoWriteScript = scriptSource == .aiGenerated
                 let scriptTopic = args["scriptTopic"]?.stringValue ?? ""
+                let sfxEnabled = args["sfxEnabled"]?.boolValue ?? true
+                let userScript = args["userScript"]?.stringValue ?? ""
 
                 var langAllocs: [LanguageAllocation] = []
                 if let langCodes = args["languages"]?.arrayValue {
@@ -167,12 +171,15 @@ final class MCPHandler {
                     ratioLabel: preset.ratioLabel,
                     autoWriteScript: autoWriteScript,
                     scriptTopic: scriptTopic,
-                    languages: langAllocs
+                    languages: langAllocs,
+                    scriptSource: scriptSource,
+                    sfxEnabled: sfxEnabled,
+                    userScript: userScript
                 )
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created structured project '\(proj.projectName)' at \(dest) with codes/, outputs/, sample/, .mcp.json, AGENTS.md, and README.md (\(width)x\(height), \(targetDuration)s @ \(fps)fps).")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue), SFX: \(sfxEnabled ? "on" : "off"). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -191,7 +198,8 @@ final class MCPHandler {
                 let proj = try store.load(from: url)
                 let data = try JSONEncoder().encode(proj)
                 let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
-                return textResult(jsonStr)
+                let root = store.resolveDirectories(from: url).rootURL
+                return textResult("flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path)\n" + jsonStr)
 
             case "update_brand_props":
                 guard let url = await resolveProjectURL(args) else {
@@ -341,29 +349,74 @@ final class MCPHandler {
                 guard let audio = proj.audioTracks.first else {
                     return textResult("No audio track found in project", isError: true)
                 }
-                let pauses = audio.detectedPausesSec.sorted()
-                let fps = Double(proj.composition.fps)
-                let totalAudioSec = Double(audio.durationFrames) / fps
-                var boundaries: [Double] = [0.0]
-                for p in pauses where boundaries.count < proj.scenes.count {
-                    if p - (boundaries.last ?? 0) >= 2.0 { boundaries.append(p) }
-                }
-                while boundaries.count < proj.scenes.count {
-                    boundaries.append(min(totalAudioSec, (boundaries.last ?? 0) + 3.5))
-                }
-                boundaries.append(max(totalAudioSec + 0.5, (boundaries.last ?? 0) + 3.0))
-
-                for i in 0..<proj.scenes.count {
-                    let startSec = boundaries[i]
-                    let endSec = boundaries[i + 1]
-                    let overlapSec = (i < proj.scenes.count - 1 && proj.scenes[i + 1].transitionIn.type != .none)
-                        ? Double(proj.scenes[i + 1].transitionIn.durationFrames) / fps
-                        : 0.0
-                    proj.scenes[i].durationFrames = max(60, Int(round((endSec - startSec + overlapSec) * fps)))
-                }
+                let fps = proj.composition.fps
+                proj.scenes = SceneRetiming.retime(
+                    scenes: proj.scenes,
+                    pauseTimestampsSec: audio.detectedPausesSec,
+                    audioDurationSec: Double(audio.durationFrames) / Double(max(1, fps)),
+                    fps: fps
+                )
+                proj.composition.flowState = .audioSynced
                 try store.save(proj, to: url)
                 await notifyGUIReload()
                 return textResult("Synced \(proj.scenes.count) scenes to audio pauses. Total frames: \(proj.totalDurationFrames).")
+
+
+            case "set_script":
+                guard let url = await resolveProjectURL(args),
+                      let script = args["script"]?.stringValue else {
+                    return textResult("Missing script text", isError: true)
+                }
+                let root = store.resolveDirectories(from: url).rootURL
+                let needsResync = try store.saveEditedScript(cleanScript: script, rootURL: root)
+                await notifyGUIReload()
+                return textResult(needsResync
+                    ? "Script saved (timestamps regenerated). WARNING: script changed after audio sync — state is waitingForAudio, re-sync with check_audio/wait_for_audio before rendering."
+                    : "Script saved to scripts/ (timestamps regenerated). State: waitingForAudio. Drop voiceover audio in \(store.audioDirectory(rootURL: root).path).")
+
+            case "get_script":
+                guard let url = await resolveProjectURL(args) else {
+                    return textResult("No active project", isError: true)
+                }
+                let root = store.resolveDirectories(from: url).rootURL
+                let scripts = store.readScripts(rootURL: root)
+                return textResult("=== CLEAN ===\n\(scripts.clean)\n=== TIMED ===\n\(scripts.timed)")
+
+            case "check_audio":
+                guard let url = await resolveProjectURL(args) else {
+                    return textResult("No active project", isError: true)
+                }
+                let root = store.resolveDirectories(from: url).rootURL
+                guard let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) else {
+                    let proj = try store.load(from: url)
+                    return textResult("No audio yet in \(store.audioDirectory(rootURL: root).path). State: \(proj.composition.effectiveFlowState.rawValue). Drop voiceover.mp3/.wav there.")
+                }
+                let synced = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
+                await notifyGUIReload()
+                return textResult("Audio found (\(voiceover.lastPathComponent)) and synced: \(synced.scenes.count) scenes retimed to speech pauses, \(synced.audioTracks.filter { $0.kind == .sfx }.count) SFX cues. State: audioSynced. Rendering unlocked.")
+
+            case "wait_for_audio":
+                guard let url = await resolveProjectURL(args) else {
+                    return textResult("No active project", isError: true)
+                }
+                let root = store.resolveDirectories(from: url).rootURL
+                let timeout = min(3600, max(1, args["timeoutSeconds"]?.doubleValue ?? 600))
+                let deadline = Date().addingTimeInterval(timeout)
+                while Date() < deadline {
+                    if let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) {
+                        // Wait for the copy to settle (size stable) before analyzing.
+                        let size1 = (try? FileManager.default.attributesOfItem(atPath: voiceover.path)[.size] as? Int) ?? 0
+                        try await Task.sleep(nanoseconds: 1_000_000_000)
+                        let size2 = (try? FileManager.default.attributesOfItem(atPath: voiceover.path)[.size] as? Int) ?? 0
+                        if size1 == size2, size2 > 0 {
+                            let synced = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
+                            await notifyGUIReload()
+                            return textResult("Audio arrived (\(voiceover.lastPathComponent)) and synced: \(synced.scenes.count) scenes retimed. State: audioSynced.")
+                        }
+                    }
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+                return textResult("Timed out after \(Int(timeout))s waiting for audio in \(store.audioDirectory(rootURL: root).path). State unchanged.", isError: true)
 
             case "get_selected_area":
                 if let resp = await ipc.send(IPCCommand(action: "get_selection")),
@@ -465,18 +518,34 @@ final class MCPHandler {
                       let outPath = args["outputPath"]?.stringValue else {
                     return textResult("Missing outputPath", isError: true)
                 }
-                let proj = try store.load(from: url)
+                var proj = try store.load(from: url)
+                guard proj.composition.effectiveFlowState.canRender else {
+                    let root = store.resolveDirectories(from: url).rootURL
+                    return textResult("Render refused: state is \(proj.composition.effectiveFlowState.rawValue). Audio is the master clock — finish the script, drop voiceover audio in \(store.audioDirectory(rootURL: root).path), and sync (check_audio) before rendering.", isError: true)
+                }
+                proj.composition.flowState = .rendering
+                try store.save(proj, to: url)
                 let codec = args["codec"]?.stringValue ?? "h264"
                 let outURL = URL(fileURLWithPath: outPath)
-                let rendered = try await renderManager.render(
+                let rendered: URL
+                do {
+                    rendered = try await renderManager.render(
                     projectDirectory: url,
                     compositionId: proj.composition.id,
                     outputURL: outURL,
                     codec: codec,
                     totalFrames: proj.totalDurationFrames,
                     onProgress: { _ in }
-                )
-                return textResult("Rendered MP4 successfully to \(rendered.path) (\(proj.totalDurationFrames) frames).")
+                    )
+                } catch {
+                    proj.composition.flowState = .audioSynced
+                    try? store.save(proj, to: url)
+                    throw error
+                }
+                proj.composition.flowState = .done
+                try? store.save(proj, to: url)
+                await notifyGUIReload()
+                return textResult("Rendered MP4 successfully to \(rendered.path) (\(proj.totalDurationFrames) frames). State: done.")
 
             default:
                 return textResult("Unknown tool: \(name)", isError: true)
@@ -515,6 +584,9 @@ final class MCPHandler {
                 "ctaText": .object(["type": .string("string")]),
                 "autoWriteScript": .object(["type": .string("boolean")]),
                 "scriptTopic": .object(["type": .string("string")]),
+                "scriptSource": .object(["type": .string("string"), "description": .string("user = user provides script, ai = generate with timestamps")]),
+                "sfxEnabled": .object(["type": .string("boolean")]),
+                "userScript": .object(["type": .string("string")]),
                 "languages": .object(["type": .string("array")])
             ], ["projectName", "destinationPath"]),
             tool("open_project", "Open an existing Remotion project directory.", [
@@ -566,6 +638,20 @@ final class MCPHandler {
             tool("sync_scenes_to_audio", "Automatically align scene durations to detected voiceover pauses.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
+            tool("set_script", "Save/replace the clean voiceover script (user-editable); timestamps regenerate. Editing after audio sync returns project to waitingForAudio.", [
+                "projectPath": .object(["type": .string("string")]),
+                "script": .object(["type": .string("string")])
+            ], ["script"]),
+            tool("get_script", "Read clean + timestamped scripts from scripts/.", [
+                "projectPath": .object(["type": .string("string")])
+            ]),
+            tool("check_audio", "Check audio/ folder for dropped voiceover; if present, retime scenes to its pauses, place SFX, state=audioSynced.", [
+                "projectPath": .object(["type": .string("string")])
+            ]),
+            tool("wait_for_audio", "Block until voiceover audio appears in audio/ (timeoutSeconds, default 600), then sync scenes to it.", [
+                "projectPath": .object(["type": .string("string")]),
+                "timeoutSeconds": .object(["type": .string("number")])
+            ]),
             tool("get_selected_area", "Get the exact region, frame, source file, and elements currently selected by the user's mouse on the video canvas.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
@@ -593,7 +679,7 @@ final class MCPHandler {
             tool("seek_preview", "Seek the live Mac app preview playhead to a specific frame.", [
                 "frame": .object(["type": .string("number")])
             ], ["frame"]),
-            tool("render_video", "Render the Remotion project to an MP4 file using local Chrome.", [
+            tool("render_video", "Render to MP4. Refused unless state is audioSynced/done (audio-first flow).", [
                 "projectPath": .object(["type": .string("string")]),
                 "outputPath": .object(["type": .string("string")]),
                 "codec": .object(["type": .string("string")])
