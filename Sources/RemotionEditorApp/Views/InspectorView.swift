@@ -249,6 +249,40 @@ public struct InspectorView: View {
                 set: { viewModel.project.composition.ctaText = $0; viewModel.persistAndNotify() }
             ))
 
+            Toggle("Brand end card (logo / CTA at the end)", isOn: Binding(
+                get: { viewModel.project.composition.effectiveBrandEndCardEnabled },
+                set: {
+                    viewModel.project.composition.brandEndCardEnabled = $0
+                    viewModel.persistAndNotify()
+                }
+            ))
+            .font(.caption)
+            Text(viewModel.project.composition.effectiveBrandEndCardEnabled
+                 ? "Video finishes with the brand end card."
+                 : "No brand end card — ends on the last content scene.")
+                .font(.caption).foregroundStyle(.secondary)
+
+            Divider()
+            Text("EXPORT FORMATS")
+                .font(.caption2.bold())
+                .foregroundStyle(.secondary)
+            ForEach(ExportFormat.allCases) { format in
+                Toggle(isOn: Binding(
+                    get: { viewModel.project.composition.effectiveExportFormats.contains(format) },
+                    set: { on in
+                        var current = Set(viewModel.project.composition.effectiveExportFormats)
+                        if on { current.insert(format) } else { current.remove(format) }
+                        if !current.isEmpty {
+                            viewModel.project.composition.exportFormats = ExportFormat.normalized(Array(current))
+                            viewModel.persistAndNotify()
+                        }
+                    }
+                )) {
+                    Text(format.displayName).font(.caption)
+                }
+                .toggleStyle(.checkbox)
+            }
+
             Divider()
             Text("FORMAT PRESET")
                 .font(.caption2.bold())

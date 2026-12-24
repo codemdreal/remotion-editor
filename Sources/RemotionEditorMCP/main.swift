@@ -156,6 +156,16 @@ final class MCPHandler {
                 let scriptTopic = args["topic"]?.stringValue ?? args["scriptTopic"]?.stringValue ?? ""
                 let scriptNotes = args["scriptNotes"]?.stringValue ?? args["notes"]?.stringValue ?? ""
                 let sfxEnabled = args["sfxEnabled"]?.boolValue ?? true
+                var exportFormats: [ExportFormat] = []
+                if let rawFormats = args["exportFormats"]?.arrayValue {
+                    for raw in rawFormats.compactMap({ $0.stringValue }) {
+                        guard let f = ExportFormat.parse(raw) else {
+                            return textResult("Invalid export format '\(raw)'. Use 16:9, 9:16, 1:1, 4:5.", isError: true)
+                        }
+                        exportFormats.append(f)
+                    }
+                }
+                let brandEndCardEnabled = args["brandEndCardEnabled"]?.boolValue ?? true
                 let userScript = args["userScript"]?.stringValue ?? ""
 
                 var langAllocs: [LanguageAllocation] = []
@@ -200,12 +210,14 @@ final class MCPHandler {
                     userScript: userScript,
                     templateMode: templateMode,
                     sampleFileURL: samplePath.map { URL(fileURLWithPath: $0) },
-                    duration: durationSpec
+                    duration: durationSpec,
+                    exportFormats: exportFormats,
+                    brandEndCardEnabled: brandEndCardEnabled
                 )
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")) (responsive layout, per-format safe zones in AGENTS.md). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "OFF — no brand/logo/CTA outro"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -225,7 +237,7 @@ final class MCPHandler {
                 let data = try JSONEncoder().encode(proj)
                 let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
                 let root = store.resolveDirectories(from: url).rootURL
-                return textResult("duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
+                return textResult("duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
 
             case "update_brand_props":
                 guard let url = await resolveProjectURL(args) else {
@@ -237,6 +249,20 @@ final class MCPHandler {
                 if let v = args["ctaText"]?.stringValue { proj.composition.ctaText = v }
                 if let v = args["headlineTag"]?.stringValue { proj.composition.headlineTag = v }
                 if let v = args["logoPath"]?.stringValue { proj.composition.logoPath = v.isEmpty ? nil : v }
+                if let v = args["brandEndCardEnabled"]?.boolValue { proj.composition.brandEndCardEnabled = v }
+                if let rawFormats = args["exportFormats"]?.arrayValue {
+                    var parsed: [ExportFormat] = []
+                    for raw in rawFormats.compactMap({ $0.stringValue }) {
+                        guard let f = ExportFormat.parse(raw) else {
+                            return textResult("Invalid export format '\(raw)'. Use 16:9, 9:16, 1:1, 4:5.", isError: true)
+                        }
+                        parsed.append(f)
+                    }
+                    guard !parsed.isEmpty else {
+                        return textResult("exportFormats must contain at least one of 16:9, 9:16, 1:1, 4:5.", isError: true)
+                    }
+                    proj.composition.exportFormats = ExportFormat.normalized(parsed)
+                }
                 if let v = args["width"]?.doubleValue { proj.composition.width = Int(v) }
                 if let v = args["height"]?.doubleValue { proj.composition.height = Int(v) }
                 if let v = args["fps"]?.doubleValue { proj.composition.fps = Int(v) }
@@ -255,7 +281,7 @@ final class MCPHandler {
                 }
                 try store.save(proj, to: url)
                 await notifyGUIReload()
-                return textResult("Updated brand props for '\(proj.composition.brandName)' (\(proj.composition.width)x\(proj.composition.height)).")
+                return textResult("Updated brand props for '\(proj.composition.brandName)' (\(proj.composition.width)x\(proj.composition.height)). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "off").")
 
             case "add_scene":
                 guard let url = await resolveProjectURL(args),
@@ -577,20 +603,54 @@ final class MCPHandler {
                     let root = store.resolveDirectories(from: url).rootURL
                     return textResult("Render refused: state is \(proj.composition.effectiveFlowState.rawValue). Audio is the master clock — finish the script, drop voiceover audio in \(store.audioDirectory(rootURL: root).path), and sync (check_audio) before rendering.", isError: true)
                 }
+                // formats param: ["16:9","9:16","1:1","4:5"] renders each
+                // sequentially to <outputPath base>-16x9.mp4 etc. Omitted =
+                // project export formats; single format keeps outputPath as-is
+                // only when it already carries that format suffix.
+                var formats: [ExportFormat] = []
+                if let rawFormats = args["formats"]?.arrayValue ?? args["exportFormats"]?.arrayValue {
+                    for raw in rawFormats.compactMap({ $0.stringValue }) {
+                        guard let f = ExportFormat.parse(raw) else {
+                            return textResult("Invalid format '\(raw)'. Use 16:9, 9:16, 1:1, 4:5.", isError: true)
+                        }
+                        formats.append(f)
+                    }
+                    guard !formats.isEmpty else {
+                        return textResult("formats must contain at least one of 16:9, 9:16, 1:1, 4:5.", isError: true)
+                    }
+                    formats = ExportFormat.normalized(formats)
+                } else {
+                    formats = proj.composition.effectiveExportFormats
+                }
+                if let v = args["brandEndCardEnabled"]?.boolValue {
+                    proj.composition.brandEndCardEnabled = v
+                }
+                proj.composition.exportFormats = formats
                 proj.composition.flowState = .rendering
                 try store.save(proj, to: url)
                 let codec = args["codec"]?.stringValue ?? "h264"
                 let outURL = URL(fileURLWithPath: outPath)
-                let rendered: URL
+                let baseName = outURL.deletingPathExtension().lastPathComponent
+                var renderedPaths: [String] = []
                 do {
-                    rendered = try await renderManager.render(
-                    projectDirectory: url,
-                    compositionId: proj.composition.id,
-                    outputURL: outURL,
-                    codec: codec,
-                    totalFrames: proj.totalDurationFrames,
-                    onProgress: { _ in }
-                    )
+                    for format in formats {
+                        let target = formats.count == 1 && baseName.hasSuffix("-\(format.fileSuffix)")
+                            ? outURL
+                            : outURL.deletingLastPathComponent().appendingPathComponent(
+                                RemotionProject.outputFileName(base: baseName, format: format))
+                        let rendered = try await renderManager.render(
+                            projectDirectory: url,
+                            compositionId: proj.composition.id,
+                            outputURL: target,
+                            codec: codec,
+                            propsData: try proj.renderPropsData(format: format),
+                            width: format.width,
+                            height: format.height,
+                            totalFrames: proj.totalDurationFrames,
+                            onProgress: { _ in }
+                        )
+                        renderedPaths.append(rendered.path)
+                    }
                 } catch {
                     proj.composition.flowState = .audioSynced
                     try? store.save(proj, to: url)
@@ -599,7 +659,7 @@ final class MCPHandler {
                 proj.composition.flowState = .done
                 try? store.save(proj, to: url)
                 await notifyGUIReload()
-                return textResult("Rendered MP4 successfully to \(rendered.path) (\(proj.totalDurationFrames) frames). State: done.")
+                return textResult("Rendered \(renderedPaths.count) format(s) successfully: \(renderedPaths.joined(separator: ", ")) (\(proj.totalDurationFrames) frames each, brand end card \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "off")). State: done.")
 
             default:
                 return textResult("Unknown tool: \(name)", isError: true)
@@ -649,6 +709,8 @@ final class MCPHandler {
                 "scriptNotes": .object(["type": .string("string"), "description": .string("Optional angle/notes for the generated script")]),
                 "scriptSource": .object(["type": .string("string"), "description": .string("user = user provides script, ai = generate with timestamps")]),
                 "sfxEnabled": .object(["type": .string("boolean")]),
+                "exportFormats": .object(["type": .string("array"), "description": .string("Multi-format export defaults, any of 16:9 (1920x1080), 9:16 (1080x1920), 1:1 (1080x1080), 4:5 (1080x1350). Scenes must be responsive with per-format safe zones")]),
+                "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand/logo/CTA end card at the end (default true). False = no end card, ends on last content scene")]),
                 "userScript": .object(["type": .string("string")]),
                 "languages": .object(["type": .string("array")])
             ], ["projectName", "destinationPath"]),
@@ -671,7 +733,9 @@ final class MCPHandler {
                 "durationMode": .object(["type": .string("string"), "description": .string("flexible, range or noFixed")]),
                 "durationToleranceSeconds": .object(["type": .string("number")]),
                 "durationMinSeconds": .object(["type": .string("number")]),
-                "durationMaxSeconds": .object(["type": .string("number")])
+                "durationMaxSeconds": .object(["type": .string("number")]),
+                "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5")]),
+                "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand end card on/off")])
             ]),
             tool("add_scene", "Append a new scene clip to the timeline.", [
                 "projectPath": .object(["type": .string("string")]),
@@ -753,10 +817,12 @@ final class MCPHandler {
             tool("seek_preview", "Seek the live Mac app preview playhead to a specific frame.", [
                 "frame": .object(["type": .string("number")])
             ], ["frame"]),
-            tool("render_video", "Render to MP4. Refused unless state is audioSynced/done (audio-first flow).", [
+            tool("render_video", "Render to MP4, multi-format: formats renders each sequentially to <outputPath base>-16x9.mp4 / -9x16.mp4 / -1x1.mp4 / -4x5.mp4 with per-format width/height props. Refused unless state is audioSynced/done (audio-first flow).", [
                 "projectPath": .object(["type": .string("string")]),
-                "outputPath": .object(["type": .string("string")]),
-                "codec": .object(["type": .string("string")])
+                "outputPath": .object(["type": .string("string"), "description": .string("Base output path; per-format suffix is added")]),
+                "codec": .object(["type": .string("string")]),
+                "formats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5. Omitted = project export formats")]),
+                "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Override brand end card for this render")])
             ], ["outputPath"])
         ])
     }

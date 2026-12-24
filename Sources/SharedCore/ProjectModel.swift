@@ -663,6 +663,61 @@ public enum VideoAspectPreset: String, Codable, CaseIterable, Sendable, Identifi
     }
 }
 
+/// Multi-format export target. One project renders to any combination;
+/// composition width/height props are overridden per format so layout adapts.
+public enum ExportFormat: String, Codable, CaseIterable, Sendable, Identifiable {
+    case landscape16x9 = "16:9"
+    case vertical9x16 = "9:16"
+    case square1x1 = "1:1"
+    case portrait4x5 = "4:5"
+
+    public var id: String { rawValue }
+    public var width: Int { self == .landscape16x9 ? 1920 : 1080 }
+    public var height: Int {
+        switch self {
+        case .landscape16x9, .square1x1: return 1080
+        case .vertical9x16: return 1920
+        case .portrait4x5: return 1350
+        }
+    }
+    public var fileSuffix: String { rawValue.replacingOccurrences(of: ":", with: "x") }
+    public var displayName: String {
+        switch self {
+        case .landscape16x9: return "16:9 Landscape 1920x1080 — YouTube / LinkedIn"
+        case .vertical9x16: return "9:16 Vertical 1080x1920 — Reels / Shorts / TikTok"
+        case .square1x1: return "1:1 Square 1080x1080 — Social Feed"
+        case .portrait4x5: return "4:5 Portrait 1080x1350 — LinkedIn / Instagram"
+        }
+    }
+    /// Text safe-zone guidance handed to AI scene builders (generated AGENTS.md).
+    public var safeAreaGuidance: String {
+        switch self {
+        case .landscape16x9: return "16:9: keep text inside the centre 90% width / 88% height; captions clear of the bottom 8%."
+        case .vertical9x16: return "9:16: keep text inside the centre 84% width, between 12% from top and 22% from bottom (platform UI covers top/bottom edges); captions above the bottom 22%."
+        case .square1x1: return "1:1: keep text inside the centre 88% both ways; captions clear of the bottom 10%."
+        case .portrait4x5: return "4:5: keep text inside the centre 86% width / 90% height; captions clear of the bottom 10%."
+        }
+    }
+    /// Accepts "16:9", "16x9", "landscape", "vertical", "square", "portrait" (MCP input).
+    public static func parse(_ raw: String) -> ExportFormat? {
+        switch raw.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "16:9", "16x9", "landscape", "landscape16x9": return .landscape16x9
+        case "9:16", "9x16", "vertical", "vertical9x16": return .vertical9x16
+        case "1:1", "1x1", "square", "square1x1": return .square1x1
+        case "4:5", "4x5", "portrait", "portrait4x5": return .portrait4x5
+        default: return nil
+        }
+    }
+    public static func matching(width: Int, height: Int) -> ExportFormat? {
+        allCases.first { $0.width == width && $0.height == height }
+            ?? (width == 720 && height == 1280 ? .vertical9x16 : nil)
+    }
+    /// Deduped, canonical order; empty input stays empty (caller validates).
+    public static func normalized(_ formats: [ExportFormat]) -> [ExportFormat] {
+        allCases.filter { formats.contains($0) }
+    }
+}
+
 public struct CompositionSettings: Codable, Equatable, Sendable {
     public var id: String
     public var width: Int
@@ -692,6 +747,11 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var templateName: String?
     /// Flexible length (nil = legacy fixed targetDurationSeconds).
     public var duration: DurationSpec?
+    /// Export formats selected by default (nil/empty = derive from width/height).
+    public var exportFormats: [ExportFormat]?
+    /// Brand end card at the end (nil = on, the previous behaviour).
+    /// Off = no end-card scene, no logo/CTA outro.
+    public var brandEndCardEnabled: Bool?
 
     public init(
         id: String = "MainVideo",
@@ -716,7 +776,9 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         logoPath: String? = nil,
         templateMode: TemplateMode? = nil,
         templateName: String? = nil,
-        duration: DurationSpec? = nil
+        duration: DurationSpec? = nil,
+        exportFormats: [ExportFormat]? = nil,
+        brandEndCardEnabled: Bool? = nil
     ) {
         self.id = id
         self.width = width
@@ -741,6 +803,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.templateMode = templateMode
         self.templateName = templateName
         self.duration = duration
+        self.exportFormats = exportFormats
+        self.brandEndCardEnabled = brandEndCardEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -768,6 +832,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.templateMode = try? c.decodeIfPresent(TemplateMode.self, forKey: .templateMode)
         self.templateName = try? c.decodeIfPresent(String.self, forKey: .templateName)
         self.duration = try? c.decodeIfPresent(DurationSpec.self, forKey: .duration)
+        self.exportFormats = try? c.decodeIfPresent([ExportFormat].self, forKey: .exportFormats)
+        self.brandEndCardEnabled = try? c.decodeIfPresent(Bool.self, forKey: .brandEndCardEnabled)
     }
 
     /// Effective workflow state; legacy projects with audio count as synced.
@@ -778,6 +844,14 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         scriptSource ?? ((autoWriteScript ?? false) ? .aiGenerated : .userProvided)
     }
     public var effectiveSfxEnabled: Bool { sfxEnabled ?? true }
+    /// Default on (previous behaviour); user can disable the brand end card.
+    public var effectiveBrandEndCardEnabled: Bool { brandEndCardEnabled ?? true }
+    /// Selected export formats; legacy projects derive one from their size.
+    public var effectiveExportFormats: [ExportFormat] {
+        let chosen = ExportFormat.normalized(exportFormats ?? [])
+        if !chosen.isEmpty { return chosen }
+        return [ExportFormat.matching(width: width, height: height) ?? .vertical9x16]
+    }
     public var effectiveTemplateMode: TemplateMode { templateMode ?? .template }
     /// Legacy projects (fixed seconds only) become target ±30.
     public var effectiveDuration: DurationSpec {
@@ -827,15 +901,41 @@ public struct RemotionProject: Codable, Equatable, Sendable {
         self.audioTracks = (try? c.decodeIfPresent([AudioClip].self, forKey: .audioTracks)) ?? []
     }
 
+    /// Scenes that actually render: brand end-card scenes drop out when
+    /// the end card is disabled (templates filter the same way).
+    public var renderableScenes: [SceneClip] {
+        composition.effectiveBrandEndCardEnabled
+            ? scenes
+            : scenes.filter { $0.type != .pricingCta }
+    }
+
     public var totalDurationFrames: Int {
-        guard !scenes.isEmpty else {
+        let active = renderableScenes
+        guard !active.isEmpty else {
             return max(60, (composition.targetDurationSeconds ?? 45) * max(1, composition.fps))
         }
-        let raw = scenes.reduce(0) { $0 + $1.durationFrames }
-        let overlap = scenes.dropFirst().reduce(0) { acc, scene in
+        let raw = active.reduce(0) { $0 + $1.durationFrames }
+        let overlap = active.dropFirst().reduce(0) { acc, scene in
             acc + (scene.transitionIn.type == .none ? 0 : scene.transitionIn.durationFrames)
         }
         return max(60, raw - overlap)
+    }
+
+    /// Composition props for one export format: width/height overridden so
+    /// calculateMetadata + responsive layout adapt to that format.
+    public func renderPropsData(format: ExportFormat) throws -> Data {
+        var copy = self
+        copy.composition.width = format.width
+        copy.composition.height = format.height
+        copy.composition.exportFormats = [format]
+        return try JSONEncoder().encode(copy)
+    }
+
+    /// "<base>-16x9.mp4" style output name for a format.
+    public static func outputFileName(base: String, format: ExportFormat) -> String {
+        let clean = base.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ".mp4", with: "")
+        return "\(clean.isEmpty ? "video" : clean)-\(format.fileSuffix).mp4"
     }
 
     public func sceneStartFrame(at index: Int) -> Int {

@@ -49,6 +49,8 @@ export type DynamicProjectProps = {
     ctaText: string;
     headlineTag: string;
     primaryColor: string;
+    brandEndCardEnabled?: boolean | null;
+    exportFormats?: string[] | null;
     darkBgColor: string;
     lightBgColor: string;
   };
@@ -88,7 +90,11 @@ const renderTransition = (type: string, durationFrames: number) => {
   }
 };
 
-export const DynamicComposition: React.FC<DynamicProjectProps> = ({ projectName, composition, scenes, audioTracks }) => {
+export const DynamicComposition: React.FC<DynamicProjectProps> = ({ projectName, composition, scenes: allScenes, audioTracks }) => {
+  // Brand end card toggle: off = pricing/CTA end-card scenes never render.
+  const scenes = composition.brandEndCardEnabled === false
+    ? allScenes.filter((s) => s.type !== 'pricing_cta')
+    : allScenes;
   return (
     <AbsoluteFill>
       {audioTracks.map((track) => {

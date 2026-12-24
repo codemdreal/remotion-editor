@@ -335,4 +335,65 @@ extension SharedCoreTests {
         XCTAssertTrue(gen.withTimestamps.contains("60s ±40"))
         XCTAssertTrue(gen.withTimestamps.contains("cover every topic"))
     }
+
+    // MARK: Multi-format export + brand end card (v1.7.0)
+    func testExportFormatDimensionsAndNames() {
+        XCTAssertEqual(ExportFormat.landscape16x9.width, 1920)
+        XCTAssertEqual(ExportFormat.landscape16x9.height, 1080)
+        XCTAssertEqual(ExportFormat.vertical9x16.width, 1080)
+        XCTAssertEqual(ExportFormat.vertical9x16.height, 1920)
+        XCTAssertEqual(ExportFormat.square1x1.width, 1080)
+        XCTAssertEqual(ExportFormat.square1x1.height, 1080)
+        XCTAssertEqual(ExportFormat.portrait4x5.width, 1080)
+        XCTAssertEqual(ExportFormat.portrait4x5.height, 1350)
+        XCTAssertEqual(RemotionProject.outputFileName(base: "my-video", format: .landscape16x9), "my-video-16x9.mp4")
+        XCTAssertEqual(RemotionProject.outputFileName(base: "my-video.mp4", format: .portrait4x5), "my-video-4x5.mp4")
+        XCTAssertEqual(ExportFormat.parse("9x16"), .vertical9x16)
+        XCTAssertEqual(ExportFormat.parse("square"), .square1x1)
+        XCTAssertNil(ExportFormat.parse("21:9"))
+        XCTAssertEqual(ExportFormat.normalized([.portrait4x5, .landscape16x9, .portrait4x5]),
+                       [.landscape16x9, .portrait4x5])
+        XCTAssertTrue(ExportFormat.vertical9x16.safeAreaGuidance.contains("safe") == false)
+        XCTAssertTrue(ExportFormat.vertical9x16.safeAreaGuidance.contains("22%"))
+    }
+
+    func testExportFormatsAndBrandEndCardRoundTripAndLegacy() throws {
+        var comp = CompositionSettings(width: 1920, height: 1080)
+        // Legacy: no fields -> derive format from size, end card on.
+        XCTAssertEqual(comp.effectiveExportFormats, [.landscape16x9])
+        XCTAssertTrue(comp.effectiveBrandEndCardEnabled)
+        comp.exportFormats = [.vertical9x16, .landscape16x9]
+        comp.brandEndCardEnabled = false
+        let back = try JSONDecoder().decode(CompositionSettings.self,
+                                            from: JSONEncoder().encode(comp))
+        XCTAssertEqual(back.effectiveExportFormats, [.landscape16x9, .vertical9x16])
+        XCTAssertFalse(back.effectiveBrandEndCardEnabled)
+        let legacy = #"{"id":"MainVideo","width":720,"height":1280}"#.data(using: .utf8)!
+        let old = try JSONDecoder().decode(CompositionSettings.self, from: legacy)
+        XCTAssertEqual(old.effectiveExportFormats, [.vertical9x16])
+        XCTAssertTrue(old.effectiveBrandEndCardEnabled)
+    }
+
+    func testRenderPropsOverrideDimensionsPerFormat() throws {
+        var project = RemotionProject(projectName: "P", scenes: RemotionProject.defaultSeoScenes())
+        project.composition.width = 720; project.composition.height = 1280
+        project.composition.brandEndCardEnabled = false
+        let data = try project.renderPropsData(format: .landscape16x9)
+        let decoded = try JSONDecoder().decode(RemotionProject.self, from: data)
+        XCTAssertEqual(decoded.composition.width, 1920)
+        XCTAssertEqual(decoded.composition.height, 1080)
+        XCTAssertEqual(decoded.composition.effectiveExportFormats, [.landscape16x9])
+        XCTAssertFalse(decoded.composition.effectiveBrandEndCardEnabled)
+        // Original untouched.
+        XCTAssertEqual(project.composition.width, 720)
+    }
+
+    func testBrandEndCardOffDropsEndCardSceneFromDuration() {
+        var project = RemotionProject(scenes: RemotionProject.defaultSeoScenes())
+        let withCard = project.totalDurationFrames
+        XCTAssertTrue(project.renderableScenes.contains { $0.type == .pricingCta })
+        project.composition.brandEndCardEnabled = false
+        XCTAssertFalse(project.renderableScenes.contains { $0.type == .pricingCta })
+        XCTAssertLessThan(project.totalDurationFrames, withCard)
+    }
 }

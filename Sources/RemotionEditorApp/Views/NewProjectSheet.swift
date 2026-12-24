@@ -28,6 +28,8 @@ public struct NewProjectSheet: View {
                      toleranceSeconds: durationToleranceSeconds,
                      minSeconds: durationMinSeconds, maxSeconds: durationMaxSeconds)
     }
+    @State private var exportFormats: Set<ExportFormat> = [.vertical9x16]
+    @State private var brandEndCardEnabled: Bool = true
     @State private var brandName: String = "My Brand"
     @State private var websiteUrl: String = "www.example.com"
     @State private var ctaText: String = "Get Started"
@@ -106,6 +108,33 @@ public struct NewProjectSheet: View {
                     .onChange(of: aspectPreset) { _, newVal in
                         customWidth = newVal.width
                         customHeight = newVal.height
+                        // Default export format follows the chosen aspect.
+                        if let match = ExportFormat.matching(width: newVal.width, height: newVal.height) {
+                            exportFormats = [match]
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Export formats (multi-format, render any combination)")
+                            .font(.caption.bold())
+                        ForEach(ExportFormat.allCases) { format in
+                            Toggle(isOn: Binding(
+                                get: { exportFormats.contains(format) },
+                                set: { on in
+                                    if on { exportFormats.insert(format) }
+                                    else { exportFormats.remove(format) }
+                                }
+                            )) {
+                                Text(format.displayName).font(.caption)
+                            }
+                            .toggleStyle(.checkbox)
+                        }
+                        if exportFormats.isEmpty {
+                            Label("Select at least one export format.", systemImage: "exclamationmark.circle")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                        Text("One project exports to every ticked format (outputs named -16x9.mp4, -9x16.mp4, ...). Scenes are designed responsive with per-format text safe zones.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
 
                     Toggle("Custom Resolution", isOn: $useCustomResolution)
@@ -289,6 +318,11 @@ public struct NewProjectSheet: View {
                     TextField("Brand Name", text: $brandName)
                     TextField("Website URL", text: $websiteUrl)
                     TextField("CTA Button", text: $ctaText)
+                    Toggle("Brand end card (logo / CTA at the end)", isOn: $brandEndCardEnabled)
+                    Text(brandEndCardEnabled
+                         ? "Video finishes with the brand end card."
+                         : "No brand end card — video ends on the last content scene. You can change this later in the project.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section("Auto-Created Structure") {
@@ -343,7 +377,7 @@ public struct NewProjectSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.green)
-                .disabled(sanitizedName.isEmpty || (durationMode == .range && durationMinSeconds > durationMaxSeconds) || CompositionSettings.topicValidationError(source: scriptSource, topic: scriptTopic) != nil)
+                .disabled(sanitizedName.isEmpty || exportFormats.isEmpty || (durationMode == .range && durationMinSeconds > durationMaxSeconds) || CompositionSettings.topicValidationError(source: scriptSource, topic: scriptTopic) != nil)
             }
         }
         .padding(20)
@@ -496,7 +530,9 @@ public struct NewProjectSheet: View {
                 userScript: userScript,
                 templateMode: fromSample ? .fromSample : .template,
                 sampleFileURL: fromSample ? sampleFileURL : nil,
-                duration: durationSpec
+                duration: durationSpec,
+                exportFormats: Array(exportFormats),
+                brandEndCardEnabled: brandEndCardEnabled
             )
             if openInAntigravityAfterCreate {
                 viewModel.openInAntigravityIDE()

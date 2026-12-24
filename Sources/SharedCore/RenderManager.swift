@@ -8,6 +8,12 @@ public struct RenderProgress: Codable, Sendable {
     public var outputPath: String?
     public var errorMessage: String?
     public var logPath: String?
+    /// Multi-format queue position (1-based) and label, e.g. "16:9".
+    public var queueIndex: Int?
+    public var queueTotal: Int?
+    public var formatLabel: String?
+    /// Outputs finished so far in this queue run.
+    public var completedOutputs: [String] = []
 
     public var fractionCompleted: Double {
         guard totalFrames > 0 else { return 0 }
@@ -21,7 +27,11 @@ public struct RenderProgress: Codable, Sendable {
         phase: String = "Idle",
         outputPath: String? = nil,
         errorMessage: String? = nil,
-        logPath: String? = nil
+        logPath: String? = nil,
+        queueIndex: Int? = nil,
+        queueTotal: Int? = nil,
+        formatLabel: String? = nil,
+        completedOutputs: [String] = []
     ) {
         self.isRendering = isRendering
         self.renderedFrames = renderedFrames
@@ -30,6 +40,10 @@ public struct RenderProgress: Codable, Sendable {
         self.outputPath = outputPath
         self.errorMessage = errorMessage
         self.logPath = logPath
+        self.queueIndex = queueIndex
+        self.queueTotal = queueTotal
+        self.formatLabel = formatLabel
+        self.completedOutputs = completedOutputs
     }
 }
 
@@ -108,6 +122,9 @@ public final class RenderManager {
         outputURL: URL,
         codec: String = "h264",
         browserExecutable: String? = defaultChromePath,
+        propsData: Data? = nil,
+        width: Int? = nil,
+        height: Int? = nil,
         totalFrames: Int,
         onProgress: @escaping @Sendable (RenderProgress) -> Void
     ) async throws -> URL {
@@ -165,6 +182,16 @@ public final class RenderManager {
         }
 
         var args = [cliJS.path, "render", compositionId, outputURL.path, "--codec", codec]
+        // Per-format composition props (width/height overridden) so
+        // calculateMetadata and responsive layout adapt to the format.
+        if let propsData {
+            let propsURL = outputDir.appendingPathComponent(".render-props.json")
+            try? propsData.write(to: propsURL)
+            args.append(contentsOf: ["--props", propsURL.path])
+            log("[render] props: \(propsURL.path)\n")
+        }
+        if let width { args.append(contentsOf: ["--width", String(width)]) }
+        if let height { args.append(contentsOf: ["--height", String(height)]) }
         if let chrome = browserExecutable, fm.fileExists(atPath: chrome) {
             args.append(contentsOf: ["--browser-executable", chrome])
         } else {

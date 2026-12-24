@@ -247,7 +247,9 @@ public final class ProjectStore {
         userScript: String = "",
         templateMode: TemplateMode = .template,
         sampleFileURL: URL? = nil,
-        duration: DurationSpec? = nil
+        duration: DurationSpec? = nil,
+        exportFormats: [ExportFormat] = [],
+        brandEndCardEnabled: Bool = true
     ) throws -> RemotionProject {
         let resolvedSourceForValidation = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
         if let topicError = CompositionSettings.topicValidationError(source: resolvedSourceForValidation, topic: scriptTopic) {
@@ -343,6 +345,10 @@ public final class ProjectStore {
         project.composition.languages = activeLangs
         project.composition.scriptSource = resolvedScriptSource
         project.composition.sfxEnabled = sfxEnabled
+        project.composition.exportFormats = exportFormats.isEmpty
+            ? [ExportFormat.matching(width: width, height: height) ?? .vertical9x16]
+            : ExportFormat.normalized(exportFormats)
+        project.composition.brandEndCardEnabled = brandEndCardEnabled
         // Script stage only: no video timing is final until real audio arrives.
         let hasScript = resolvedScriptSource == .aiGenerated
             || !userScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -416,6 +422,8 @@ public final class ProjectStore {
         - **Script Source**: \(resolvedScriptSource.displayName) (editable in the app / `scripts/`)
         \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Topic**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")
         - **SFX**: \(sfxEnabled ? "On (Whoosh one-third volume, Tick, Sting — never Pop)" : "Off")
+        - **Export Formats**: \(project.composition.effectiveExportFormats.map { "\($0.rawValue) (\($0.width)x\($0.height))" }.joined(separator: ", ")) — one project, multi-format export, outputs named `<name>-16x9.mp4` etc.
+        - **Brand End Card**: \(brandEndCardEnabled ? "On — brand/logo/CTA end card at the end" : "Off — NO brand end card, no logo/CTA outro")
         - **Start Mode**: \(fromSample ? "From my sample video (no template) — AI analyses `sample/` and builds scenes from scratch in that style" : "Template: \(sourceTemplate.lastPathComponent)")
         - **State**: \(project.composition.effectiveFlowState.displayName) — audio is the master clock
         - **Brand**: \(project.composition.brandName) (\(project.composition.websiteUrl))
@@ -462,6 +470,18 @@ public final class ProjectStore {
         - Use other assets (images/clips) via `staticFile("assets/<name>")`; they sync to `codes/public/assets/` on rebuild (`list_assets` MCP tool shows them).
         - **NEVER** copy scenes/themes from `video 1` or any other unrelated project directory.
         - Design every scene in `codes/src/scenes/` freshly to match the sample style.\n\n        ## Duration (FLEXIBLE — coverage wins over seconds)\n        \(effectiveDuration.agentInstruction)
+
+        ## Export Formats (RESPONSIVE layout — design for every selected format)
+        This project exports to: \(project.composition.effectiveExportFormats.map { $0.displayName }.joined(separator: "; ")).
+        The same scenes render once per format; composition `width`/`height` props change per format, so layout MUST adapt — never hard-code pixel positions for one size. Use `useVideoConfig()` width/height, percentage/flex layout, and scale type from the smaller dimension.
+        Text safe zones per format:
+        \(project.composition.effectiveExportFormats.map { "- " + $0.safeAreaGuidance }.joined(separator: "\n"))
+        Check every scene in the narrowest selected format: nothing clipped, captions inside the safe zone, logo clear of platform UI.
+
+        ## Brand End Card: \(brandEndCardEnabled ? "ON" : "OFF")
+        \(brandEndCardEnabled
+            ? "Finish with a brand end card: user's logo from `assets/` (exact file, never redrawn), brand name, website and CTA. Keep it inside every format's safe zone."
+            : "The user disabled the brand end card for this project: do NOT add a brand/logo/CTA end card or outro scene, and do not end on a pricing/CTA card. End on the last content scene. (A small corner logo during content is only allowed if the user asks.)")
 
         ## Language & Script Rules
         - **Target Languages & Ratios**: \(langSummary)

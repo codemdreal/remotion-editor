@@ -94,7 +94,10 @@ public struct WorkspaceView: View {
                 }
 
                 Button {
-                    exportVideoPanel()
+                    // Fresh export: clear any previous run's result, then
+                    // pick formats (16:9 / 9:16 / 1:1 / 4:5) in the sheet.
+                    viewModel.renderProgress = RenderProgress()
+                    viewModel.showRenderSheet = true
                 } label: {
                     Label("Export MP4", systemImage: "square.and.arrow.up")
                 }
@@ -102,7 +105,7 @@ public struct WorkspaceView: View {
                 .tint(.green)
                 .disabled(!viewModel.flowState.canRender)
                 .help(viewModel.flowState.canRender
-                      ? "Render MP4"
+                      ? "Multi-format export: 16:9, 9:16, 1:1, 4:5"
                       : "Locked until voiceover audio is synced (audio is the master clock)")
             }
             .padding(.horizontal, 16)
@@ -142,16 +145,4 @@ public struct WorkspaceView: View {
         }
     }
 
-    private func exportVideoPanel() {
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.mpeg4Movie]
-        panel.nameFieldStringValue = "\(viewModel.project.composition.brandName.lowercased())-promo.mp4"
-        if let outDir = viewModel.outputsDirectory {
-            try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-            panel.directoryURL = outDir
-        }
-        if panel.runModal() == .OK, let url = panel.url {
-            viewModel.startRender(outputURL: url)
-        }
-    }
 }

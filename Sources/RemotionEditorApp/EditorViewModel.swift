@@ -451,7 +451,9 @@ public final class EditorViewModel: ObservableObject {
         userScript: String = "",
         templateMode: TemplateMode = .template,
         sampleFileURL: URL? = nil,
-        duration: DurationSpec? = nil
+        duration: DurationSpec? = nil,
+        exportFormats: [ExportFormat] = [],
+        brandEndCardEnabled: Bool = true
     ) throws {
         let created = try store.createStructuredProject(
             templateURL: Self.defaultTemplateURL,
@@ -477,7 +479,9 @@ public final class EditorViewModel: ObservableObject {
             userScript: userScript,
             templateMode: templateMode,
             sampleFileURL: sampleFileURL,
-            duration: duration
+            duration: duration,
+            exportFormats: exportFormats,
+            brandEndCardEnabled: brandEndCardEnabled
         )
         self.projectRootDirectory = rootURL
         self.projectDirectory = rootURL.appendingPathComponent("codes")
@@ -748,37 +752,93 @@ public final class EditorViewModel: ObservableObject {
     }
 
     public func startRender(outputURL: URL, codec: String = "h264") {
+        // Single-file render (IPC): format from the file name suffix if any.
+        let format = ExportFormat.allCases.first {
+            outputURL.lastPathComponent.contains("-\($0.fileSuffix).")
+        } ?? project.composition.effectiveExportFormats.first ?? .vertical9x16
+        startRenderQueue(formats: [format], baseName: outputURL.deletingPathExtension().lastPathComponent
+            .replacingOccurrences(of: "-\(format.fileSuffix)", with: ""),
+            outputDirectory: outputURL.deletingLastPathComponent(), codec: codec)
+    }
+
+    /// Multi-format export: renders each selected format sequentially
+    /// through the same pipeline, outputs named "<base>-16x9.mp4" etc.,
+    /// with per-format progress. One failure stops the queue and surfaces
+    /// the real error; finished outputs stay listed.
+    public func startRenderQueue(formats: [ExportFormat], baseName: String,
+                                 outputDirectory: URL? = nil, codec: String = "h264") {
         guard let dir = projectDirectory else { return }
         guard flowState.canRender else {
             statusMessage = "Render locked: finish script, drop voiceover in audio/, sync first"
             return
         }
+        let queue = ExportFormat.normalized(formats)
+        guard !queue.isEmpty else {
+            statusMessage = "Select at least one export format"
+            return
+        }
+        // Remember the selection as the project default for next time.
+        project.composition.exportFormats = queue
         project.composition.flowState = .rendering
         persistAndNotify()
         showRenderSheet = true
         let total = project.totalDurationFrames
         let compId = project.composition.id
+        let snapshot = project
+        let outDir = outputDirectory ?? outputsDirectory
+            ?? dir.deletingLastPathComponent().appendingPathComponent("outputs")
+        renderProgress = RenderProgress(isRendering: true, totalFrames: total,
+            phase: "Queued \(queue.count) format(s): \(queue.map { $0.rawValue }.joined(separator: ", "))",
+            queueIndex: 0, queueTotal: queue.count)
 
         Task {
+            var completed: [String] = []
             do {
-                _ = try await renderManager.render(
-                    projectDirectory: dir,
-                    compositionId: compId,
-                    outputURL: outputURL,
-                    codec: codec,
-                    totalFrames: total
-                ) { [weak self] prog in
-                    Task { @MainActor in
-                        self?.renderProgress = prog
+                for (idx, format) in queue.enumerated() {
+                    let outURL = outDir.appendingPathComponent(
+                        RemotionProject.outputFileName(base: baseName, format: format))
+                    let props = try snapshot.renderPropsData(format: format)
+                    _ = try await renderManager.render(
+                        projectDirectory: dir,
+                        compositionId: compId,
+                        outputURL: outURL,
+                        codec: codec,
+                        propsData: props,
+                        width: format.width,
+                        height: format.height,
+                        totalFrames: total
+                    ) { [weak self] prog in
+                        Task { @MainActor in
+                            guard let self else { return }
+                            var p = prog
+                            p.queueIndex = idx + 1
+                            p.queueTotal = queue.count
+                            p.formatLabel = format.rawValue
+                            p.completedOutputs = completed
+                            if p.phase != "Complete" {
+                                p.phase = "[\(idx + 1)/\(queue.count) \(format.rawValue)] " + p.phase
+                            }
+                            self.renderProgress = p
+                        }
                     }
+                    completed.append(outURL.path)
                 }
                 self.project.composition.flowState = .done
                 self.persistAndNotify()
+                self.renderProgress = RenderProgress(isRendering: false,
+                    renderedFrames: total, totalFrames: total,
+                    phase: "Complete — \(completed.count) format(s) exported",
+                    outputPath: completed.last,
+                    logPath: self.renderProgress.logPath,
+                    queueIndex: queue.count, queueTotal: queue.count,
+                    completedOutputs: completed)
+                self.statusMessage = "Exported \(completed.count) format(s) to \(outDir.path)"
             } catch {
                 self.project.composition.flowState = .audioSynced
                 self.persistAndNotify()
                 self.renderProgress.errorMessage = error.localizedDescription
                 self.renderProgress.isRendering = false
+                self.renderProgress.completedOutputs = completed
             }
         }
     }

@@ -8,7 +8,10 @@ what breaks sync, so the editor enforces this order:
 
 1. **New project settings first** — script source (you provide it, or the app
    generates it with timestamps), SFX on/off, flexible duration, languages,
-   brand. **Duration is flexible, never exact seconds**: target ± plus/minus
+   brand, **export formats** (multi-format checkboxes: 16:9 1920x1080,
+   9:16 1080x1920, 1:1 1080x1080, 4:5 1080x1350) and **brand end card
+   on/off** (off = no logo/CTA outro, ends on the last content scene).
+   **Duration is flexible, never exact seconds**: target ± plus/minus
    (e.g. 60s ±30/±40, custom tolerance), a custom min–max range, or
    "no fixed length — cover everything". All topics and animations must be
    covered; content is never cut to hit an exact second count, and the
@@ -38,6 +41,17 @@ what breaks sync, so the editor enforces this order:
    returns the project to `waitingForAudio` for re-sync.
 
 Project states: `scriptReady → waitingForAudio → audioSynced → rendering → done`.
+
+**Multi-format export**: Export MP4 opens a format picker — tick any of
+16:9 (1920x1080), 9:16 (1080x1920), 1:1 (1080x1080), 4:5 (1080x1350).
+Formats render one after another into `outputs/` as `<name>-16x9.mp4`,
+`<name>-9x16.mp4`, etc., with per-format progress. Composition
+width/height props change per format, so scenes must be responsive;
+generated `AGENTS.md` carries per-format text safe zones. Defaults are
+chosen at project creation and editable in the Inspector.
+**Brand end card** is a toggle (New Project, Inspector, export sheet,
+MCP `brandEndCardEnabled`, default on): off means no brand/logo/CTA end
+card — the video ends on the last content scene.
 
 ## Project folders: sample/ vs assets/ (both rules together)
 - `sample/` — reference/sample video: **the style comes from here**. Follow
@@ -171,4 +185,4 @@ MIT — see [LICENSE](LICENSE).
 - `rebuild_preview` — Sync `assets/` to `codes/public/assets/`, refresh logoPath, re-bundle `public/player.js` and refresh the live editor preview.
 - `seek_preview` — Seek the editor playhead to a specific frame.
 - `save_as_template` — Save the current project as a reusable template.
-- `render_video` — Render to MP4; refused until state is `audioSynced`/`done`.
+- `render_video` — Multi-format render to MP4: `formats` (any of `16:9`, `9:16`, `1:1`, `4:5`) renders each sequentially to `<base>-16x9.mp4` etc. with per-format width/height props; refused until state is `audioSynced`/`done`. `exportFormats` + `brandEndCardEnabled` also accepted on create/update.

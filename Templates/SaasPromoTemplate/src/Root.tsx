@@ -3,10 +3,15 @@ import { Composition, CalculateMetadataFunction } from 'remotion';
 import { DynamicComposition, DynamicProjectProps } from './DynamicComposition';
 import projectData from './projectData.json';
 
+const renderableScenes = (props: DynamicProjectProps) =>
+  props.composition.brandEndCardEnabled === false
+    ? (props.scenes || []).filter((s) => s.type !== 'pricing_cta')
+    : (props.scenes || []);
+
 const computeTotalFrames = (props: DynamicProjectProps): number => {
-  if (!props.scenes || props.scenes.length === 0) return 60;
-  const raw = props.scenes.reduce((acc, s) => acc + Math.max(30, s.durationFrames), 0);
-  const overlap = props.scenes.slice(1).reduce((acc, s) => {
+  if (!renderableScenes(props) || renderableScenes(props).length === 0) return 60;
+  const raw = renderableScenes(props).reduce((acc, s) => acc + Math.max(30, s.durationFrames), 0);
+  const overlap = renderableScenes(props).slice(1).reduce((acc, s) => {
     if (s.transitionIn && s.transitionIn.type !== 'none') {
       return acc + Math.max(0, s.transitionIn.durationFrames);
     }
