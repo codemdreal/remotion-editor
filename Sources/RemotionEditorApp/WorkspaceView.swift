@@ -36,6 +36,24 @@ public struct WorkspaceView: View {
                 }
                 .help("Back to Welcome / Switch Project")
 
+                HStack(spacing: 4) {
+                    Button {
+                        viewModel.undo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .disabled(!viewModel.canUndo)
+                    .help(viewModel.undoActionLabel.map { "Undo \($0) (Cmd+Z)" } ?? "Nothing to undo")
+
+                    Button {
+                        viewModel.redo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                    }
+                    .disabled(!viewModel.canRedo)
+                    .help(viewModel.redoActionLabel.map { "Redo \($0) (Cmd+Shift+Z)" } ?? "Nothing to redo")
+                }
+
                 HStack(spacing: 8) {
                     Image(systemName: "bolt.circle.fill")
                         .font(.title2)

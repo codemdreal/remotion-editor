@@ -16,6 +16,17 @@ struct RemotionEditorApp: App {
         }
         .windowStyle(.titleBar)
         .commands {
+            CommandGroup(replacing: .undoRedo) {
+                Button(viewModel.undoActionLabel.map { "Undo \($0)" } ?? "Undo") {
+                    viewModel.undoFromShortcut()
+                }
+                .keyboardShortcut("z", modifiers: .command)
+
+                Button(viewModel.redoActionLabel.map { "Redo \($0)" } ?? "Redo") {
+                    viewModel.redoFromShortcut()
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Video Project...") {
                     viewModel.showNewProjectSheet = true

@@ -53,6 +53,15 @@ chosen at project creation and editable in the Inspector.
 MCP `brandEndCardEnabled`, default on): off means no brand/logo/CTA end
 card — the video ends on the last content scene.
 
+**Undo/redo**: toolbar buttons and Cmd+Z / Cmd+Shift+Z (Edit menu shows
+the action name, e.g. "Undo Delete Scene"). Covers scene add/delete/
+move/trim, element moves, inspector and brand/format/resolution
+settings, audio track changes, audio sync, and script saves. Drag and
+typing bursts collapse into one step; history holds 50 steps and is
+session-only (reopening a project starts clean; external AI edits
+reloaded from disk reset it). While typing in a text field, Cmd+Z is
+the text field's own undo.
+
 ## Project folders: sample/ vs assets/ (both rules together)
 - `sample/` — reference/sample video: **the style comes from here**. Follow
   its style, motion, layout and pacing closely — do not forget or drop the

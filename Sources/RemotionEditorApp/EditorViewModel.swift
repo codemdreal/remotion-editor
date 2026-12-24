@@ -46,6 +46,12 @@ public final class EditorViewModel: ObservableObject {
     @Published public var timedScript: String = ""
     @Published public var scriptDirty: Bool = false
     @Published public var showScriptEditor: Bool = false
+    @Published public private(set) var canUndo: Bool = false
+    @Published public private(set) var canRedo: Bool = false
+    @Published public private(set) var undoActionLabel: String?
+    @Published public private(set) var redoActionLabel: String?
+    /// Session-only undo/redo over manifest+script snapshots (cap 50).
+    private var undoStack = UndoStack<EditorSnapshot>(capacity: 50)
     private var lastSeenVoiceoverPath: String?
     private var lastSeenVoiceoverSize: Int = -1
 
@@ -136,6 +142,7 @@ public final class EditorViewModel: ObservableObject {
                 self.selectedSceneId = reloaded.scenes.first?.id
             }
             self.projectRevision += 1
+            self.resetUndoHistory()
             self.statusMessage = "Reloaded \(reloaded.scenes.count) scenes from disk"
             analyzeAllAudioTracks()
         }
@@ -196,6 +203,8 @@ public final class EditorViewModel: ObservableObject {
 
     public func closeProject() {
         isPlaying = false
+        undoStack.reset(to: nil)
+        syncUndoState()
         projectRootDirectory = nil
         projectDirectory = nil
         outputsDirectory = nil
@@ -266,7 +275,7 @@ public final class EditorViewModel: ObservableObject {
         set {
             guard let idx = selectedSceneIndex, let val = newValue else { return }
             project.scenes[idx] = val
-            persistAndNotify()
+            persistAndNotify(action: "Edit Scene", coalesce: true)
         }
     }
 
@@ -294,6 +303,7 @@ public final class EditorViewModel: ObservableObject {
         refreshSampleFiles()
         loadScriptsFromDisk()
         analyzeAllAudioTracks()
+        resetUndoHistory()
     }
 
     public var flowState: ProjectFlowState { project.composition.effectiveFlowState }
@@ -318,6 +328,7 @@ public final class EditorViewModel: ObservableObject {
             }
             loadScriptsFromDisk()
             projectRevision += 1
+            recordUndoChange(label: "Edit Script")
             statusMessage = needsResync
                 ? "Script saved. Audio no longer matches — drop new audio in audio/ to re-sync."
                 : "Script saved (timestamps regenerated)"
@@ -355,6 +366,7 @@ public final class EditorViewModel: ObservableObject {
             project = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
             selectedSceneId = project.scenes.first?.id
             projectRevision += 1
+            recordUndoChange(label: "Sync Scenes to Audio")
             webReloadTick += 1
             analyzeAllAudioTracks()
             statusMessage = "Audio synced: \(project.scenes.count) scenes retimed to voiceover pauses"
@@ -381,7 +393,7 @@ public final class EditorViewModel: ObservableObject {
             var proj = project
             if ProjectAssets.applyLogo(rootURL: root, project: &proj) {
                 project = proj
-                persistAndNotify()
+                persistAndNotify(action: "Apply Asset Logo")
             }
         }
         refreshAssetFiles()
@@ -464,6 +476,7 @@ public final class EditorViewModel: ObservableObject {
         self.projectRevision += 1
         self.statusMessage = "Created \(name)"
         analyzeAllAudioTracks()
+        resetUndoHistory()
     }
 
     public func createStructuredVideoProject(
@@ -538,6 +551,7 @@ public final class EditorViewModel: ObservableObject {
         refreshSampleFiles()
         loadScriptsFromDisk()
         analyzeAllAudioTracks()
+        resetUndoHistory()
     }
 
     public func openInAntigravityIDE() {
@@ -585,11 +599,104 @@ public final class EditorViewModel: ObservableObject {
         statusMessage = "Antigravity IDE not found at /Applications/Antigravity IDE.app"
     }
 
-    public func persistAndNotify() {
+    /// Central mutation hook: every edit funnels through here, so this
+    /// is where undo history is recorded. `action` names the step for
+    /// the Undo button tooltip; `coalesce` collapses drag/typing bursts
+    /// into one step. Render flow-state writes pass recordUndo: false.
+    public func persistAndNotify(action: String = "Edit", coalesce: Bool = false,
+                                 recordUndo: Bool = true) {
         projectRevision += 1
+        if recordUndo {
+            recordUndoChange(label: action, coalesce: coalesce)
+        } else {
+            undoStack.silentlyUpdate(to: currentSnapshot)
+        }
         guard let dir = projectDirectory else { return }
         try? store.save(project, to: dir)
         updateTrackedDiskTimestamps(codesURL: dir)
+    }
+
+    private var currentSnapshot: EditorSnapshot {
+        EditorSnapshot(project: project, cleanScript: cleanScript)
+    }
+
+    private func recordUndoChange(label: String, coalesce: Bool = false) {
+        undoStack.record(newState: currentSnapshot, label: label, coalesce: coalesce)
+        syncUndoState()
+    }
+
+    private func resetUndoHistory() {
+        undoStack.reset(to: hasOpenProject ? currentSnapshot : nil)
+        syncUndoState()
+    }
+
+    private func syncUndoState() {
+        canUndo = undoStack.canUndo
+        canRedo = undoStack.canRedo
+        undoActionLabel = undoStack.undoLabel
+        redoActionLabel = undoStack.redoLabel
+    }
+
+    public func undo() {
+        guard let step = undoStack.undo() else { return }
+        applySnapshot(step.snapshot)
+        syncUndoState()
+        statusMessage = "Undid \(step.label)"
+    }
+
+    public func redo() {
+        guard let step = undoStack.redo() else { return }
+        applySnapshot(step.snapshot)
+        syncUndoState()
+        statusMessage = "Redid \(step.label)"
+    }
+
+    /// Cmd+Z / Cmd+Shift+Z: while typing, the text field's own undo
+    /// wins; everywhere else it is the project undo.
+    public func undoFromShortcut() {
+        if let responder = NSApp.keyWindow?.firstResponder,
+           responder is NSTextView || responder is NSTextField {
+            responder.undoManager?.undo()
+            return
+        }
+        undo()
+    }
+
+    public func redoFromShortcut() {
+        if let responder = NSApp.keyWindow?.firstResponder,
+           responder is NSTextView || responder is NSTextField {
+            responder.undoManager?.redo()
+            return
+        }
+        redo()
+    }
+
+    private func applySnapshot(_ snapshot: EditorSnapshot) {
+        isPlaying = false
+        project = snapshot.project
+        if snapshot.cleanScript != cleanScript {
+            cleanScript = snapshot.cleanScript
+            if let root = projectRootDirectory {
+                // Rewrite script files (timestamps regenerate); the
+                // manifest save below then restores flow state exactly.
+                _ = try? store.saveEditedScript(cleanScript: snapshot.cleanScript, rootURL: root)
+                let scripts = store.readScripts(rootURL: root)
+                timedScript = scripts.timed
+            }
+            scriptDirty = false
+        }
+        if selectedSceneId == nil || !project.scenes.contains(where: { $0.id == selectedSceneId }) {
+            selectedSceneId = project.scenes.first?.id
+        }
+        if selectedAudioId != nil, !project.audioTracks.contains(where: { $0.id == selectedAudioId }) {
+            selectedAudioId = project.audioTracks.first?.id
+        }
+        currentFrame = min(currentFrame, max(0, project.totalDurationFrames - 1))
+        projectRevision += 1
+        if let dir = projectDirectory {
+            try? store.save(project, to: dir)
+            updateTrackedDiskTimestamps(codesURL: dir)
+        }
     }
 
     public func addScene(_ type: SceneType) {
@@ -597,7 +704,7 @@ public final class EditorViewModel: ObservableObject {
         let clip = SceneClip(type: type, transitionIn: trans)
         project.scenes.append(clip)
         selectedSceneId = clip.id
-        persistAndNotify()
+        persistAndNotify(action: "Add Scene")
     }
 
     public func deleteSelectedScene() {
@@ -612,7 +719,7 @@ public final class EditorViewModel: ObservableObject {
                 project.scenes[0].transitionIn = TransitionSpec(type: .none, durationFrames: 0)
             }
         }
-        persistAndNotify()
+        persistAndNotify(action: "Delete Scene")
     }
 
     public func updateElementOffset(sceneId: String, elementId: String, x: Double, y: Double) {
@@ -621,14 +728,14 @@ public final class EditorViewModel: ObservableObject {
         map[elementId] = ElementOffset(x: x, y: y)
         project.scenes[idx].offsets = map
         statusMessage = "Moved '\(elementId)' to (\(Int(x)), \(Int(y)))"
-        persistAndNotify()
+        persistAndNotify(action: "Move Element", coalesce: true)
     }
 
     public func resetSceneOffsets(at index: Int) {
         guard index >= 0 && index < project.scenes.count else { return }
         project.scenes[index].offsets = nil
         statusMessage = "Reset positions for \(project.scenes[index].title)"
-        persistAndNotify()
+        persistAndNotify(action: "Reset Element Positions")
     }
 
     public func setAreaSelection(frame: Int, sceneId: String, region: CanvasRect, elements: [SelectedCanvasElement]) {
@@ -699,7 +806,7 @@ public final class EditorViewModel: ObservableObject {
         if target == 0 {
             project.scenes[0].transitionIn = TransitionSpec(type: .none, durationFrames: 0)
         }
-        persistAndNotify()
+        persistAndNotify(action: "Move Scene")
     }
 
     public func importAudio(from sourceURL: URL) {
@@ -725,7 +832,7 @@ public final class EditorViewModel: ObservableObject {
             project.audioTracks.append(clip)
             audioWaveforms[clip.id] = analysis.waveformPeaks
             selectedAudioId = clip.id
-            persistAndNotify()
+            persistAndNotify(action: "Add Audio Track")
             statusMessage = "Added voice layer \(clip.name) (\(analysis.pauseTimestampsSec.count) pauses)"
         }
     }
@@ -736,20 +843,20 @@ public final class EditorViewModel: ObservableObject {
         if selectedAudioId == id {
             selectedAudioId = project.audioTracks.first?.id
         }
-        persistAndNotify()
+        persistAndNotify(action: "Remove Audio Track")
         statusMessage = "Removed audio layer"
     }
 
     public func updateAudioStartFrame(id: String, startFrame: Int) {
         guard let idx = project.audioTracks.firstIndex(where: { $0.id == id }) else { return }
         project.audioTracks[idx].startFrame = max(0, startFrame)
-        persistAndNotify()
+        persistAndNotify(action: "Move Audio Track", coalesce: true)
     }
 
     public func updateAudioVolume(id: String, volume: Double) {
         guard let idx = project.audioTracks.firstIndex(where: { $0.id == id }) else { return }
         project.audioTracks[idx].volume = min(1.0, max(0.0, volume))
-        persistAndNotify()
+        persistAndNotify(action: "Audio Volume", coalesce: true)
     }
 
     public func autoSyncScenesToAudio() {
@@ -759,6 +866,7 @@ public final class EditorViewModel: ObservableObject {
             do {
                 project = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
                 projectRevision += 1
+                recordUndoChange(label: "Sync Scenes to Audio")
                 webReloadTick += 1
                 analyzeAllAudioTracks()
                 statusMessage = "Synced \(project.scenes.count) scenes to voiceover pauses"
@@ -784,7 +892,7 @@ public final class EditorViewModel: ObservableObject {
             fps: fps
         )
         project.composition.flowState = .audioSynced
-        persistAndNotify()
+        persistAndNotify(action: "Sync Scenes to Audio")
         statusMessage = "Synced \(project.scenes.count) scenes to voiceover pauses"
     }
 
@@ -817,7 +925,7 @@ public final class EditorViewModel: ObservableObject {
         // Remember the selection as the project default for next time.
         project.composition.exportFormats = queue
         project.composition.flowState = .rendering
-        persistAndNotify()
+        persistAndNotify(recordUndo: false)
         showRenderSheet = true
         let total = project.totalDurationFrames
         let compId = project.composition.id
@@ -861,7 +969,7 @@ public final class EditorViewModel: ObservableObject {
                     completed.append(outURL.path)
                 }
                 self.project.composition.flowState = .done
-                self.persistAndNotify()
+                self.persistAndNotify(recordUndo: false)
                 self.renderProgress = RenderProgress(isRendering: false,
                     renderedFrames: total, totalFrames: total,
                     phase: "Complete — \(completed.count) format(s) exported",
@@ -872,7 +980,7 @@ public final class EditorViewModel: ObservableObject {
                 self.statusMessage = "Exported \(completed.count) format(s) to \(outDir.path)"
             } catch {
                 self.project.composition.flowState = .audioSynced
-                self.persistAndNotify()
+                self.persistAndNotify(recordUndo: false)
                 self.renderProgress.errorMessage = error.localizedDescription
                 self.renderProgress.isRendering = false
                 self.renderProgress.completedOutputs = completed
@@ -896,6 +1004,7 @@ public final class EditorViewModel: ObservableObject {
                 }
             }
         }
+        undoStack.silentlyUpdate(to: currentSnapshot)
     }
 
     private func startIPC() {

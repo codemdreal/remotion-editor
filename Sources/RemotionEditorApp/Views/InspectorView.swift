@@ -62,7 +62,7 @@ public struct InspectorView: View {
                         .font(.caption.bold())
                     TextField("Scene Title", text: Binding(
                         get: { viewModel.project.scenes[idx].title },
-                        set: { viewModel.project.scenes[idx].title = $0; viewModel.persistAndNotify() }
+                        set: { viewModel.project.scenes[idx].title = $0; viewModel.persistAndNotify(action: "Rename Scene", coalesce: true) }
                     ))
                     .textFieldStyle(.roundedBorder)
                 }
@@ -80,7 +80,7 @@ public struct InspectorView: View {
                     Slider(
                         value: Binding(
                             get: { Double(viewModel.project.scenes[idx].durationFrames) },
-                            set: { viewModel.project.scenes[idx].durationFrames = Int($0); viewModel.persistAndNotify() }
+                            set: { viewModel.project.scenes[idx].durationFrames = Int($0); viewModel.persistAndNotify(action: "Trim Scene", coalesce: true) }
                         ),
                         in: 60...900,
                         step: 6
@@ -95,7 +95,7 @@ public struct InspectorView: View {
 
                     Picker("Style", selection: Binding(
                         get: { viewModel.project.scenes[idx].transitionIn.type },
-                        set: { viewModel.project.scenes[idx].transitionIn.type = $0; viewModel.persistAndNotify() }
+                        set: { viewModel.project.scenes[idx].transitionIn.type = $0; viewModel.persistAndNotify(action: "Scene Transition") }
                     )) {
                         ForEach(TransitionType.allCases, id: \.self) { t in
                             Text(t.displayName).tag(t)
@@ -111,7 +111,7 @@ public struct InspectorView: View {
                                 "\(scene.transitionIn.durationFrames)f",
                                 value: Binding(
                                     get: { viewModel.project.scenes[idx].transitionIn.durationFrames },
-                                    set: { viewModel.project.scenes[idx].transitionIn.durationFrames = $0; viewModel.persistAndNotify() }
+                                    set: { viewModel.project.scenes[idx].transitionIn.durationFrames = $0; viewModel.persistAndNotify(action: "Transition Overlap", coalesce: true) }
                                 ),
                                 in: 6...45,
                                 step: 3
@@ -160,7 +160,7 @@ public struct InspectorView: View {
                             get: { viewModel.project.scenes[idx].params[key]?.stringValue ?? currentVal },
                             set: {
                                 viewModel.project.scenes[idx].params[key] = .string($0)
-                                viewModel.persistAndNotify()
+                                viewModel.persistAndNotify(action: "Edit Scene Text", coalesce: true)
                             }
                         ))
                     } else if case .array(let arr) = scene.params[key] {
@@ -183,7 +183,7 @@ public struct InspectorView: View {
                                             if itemIdx < updated.count {
                                                 updated[itemIdx] = .string(newStr)
                                                 viewModel.project.scenes[idx].params[key] = .array(updated)
-                                                viewModel.persistAndNotify()
+                                                viewModel.persistAndNotify(action: "Edit Scene Text", coalesce: true)
                                             }
                                         }
                                     ))
@@ -231,29 +231,29 @@ public struct InspectorView: View {
 
             labeledField("Brand Name", text: Binding(
                 get: { viewModel.project.composition.brandName },
-                set: { viewModel.project.composition.brandName = $0; viewModel.persistAndNotify() }
+                set: { viewModel.project.composition.brandName = $0; viewModel.persistAndNotify(action: "Brand Name", coalesce: true) }
             ))
 
             labeledField("Website URL", text: Binding(
                 get: { viewModel.project.composition.websiteUrl },
-                set: { viewModel.project.composition.websiteUrl = $0; viewModel.persistAndNotify() }
+                set: { viewModel.project.composition.websiteUrl = $0; viewModel.persistAndNotify(action: "Website URL", coalesce: true) }
             ))
 
             labeledField("Headline Tag", text: Binding(
                 get: { viewModel.project.composition.headlineTag },
-                set: { viewModel.project.composition.headlineTag = $0; viewModel.persistAndNotify() }
+                set: { viewModel.project.composition.headlineTag = $0; viewModel.persistAndNotify(action: "Headline Tag", coalesce: true) }
             ))
 
             labeledField("CTA Button", text: Binding(
                 get: { viewModel.project.composition.ctaText },
-                set: { viewModel.project.composition.ctaText = $0; viewModel.persistAndNotify() }
+                set: { viewModel.project.composition.ctaText = $0; viewModel.persistAndNotify(action: "CTA Text", coalesce: true) }
             ))
 
             Toggle("Brand end card (logo / CTA at the end)", isOn: Binding(
                 get: { viewModel.project.composition.effectiveBrandEndCardEnabled },
                 set: {
                     viewModel.project.composition.brandEndCardEnabled = $0
-                    viewModel.persistAndNotify()
+                    viewModel.persistAndNotify(action: "Brand End Card")
                 }
             ))
             .font(.caption)
@@ -274,7 +274,7 @@ public struct InspectorView: View {
                         if on { current.insert(format) } else { current.remove(format) }
                         if !current.isEmpty {
                             viewModel.project.composition.exportFormats = ExportFormat.normalized(Array(current))
-                            viewModel.persistAndNotify()
+                            viewModel.persistAndNotify(action: "Export Formats")
                         }
                     }
                 )) {
@@ -292,12 +292,12 @@ public struct InspectorView: View {
                 Button("9:16 (720p)") {
                     viewModel.project.composition.width = 720
                     viewModel.project.composition.height = 1280
-                    viewModel.persistAndNotify()
+                    viewModel.persistAndNotify(action: "Change Resolution")
                 }
                 Button("9:16 (1080p)") {
                     viewModel.project.composition.width = 1080
                     viewModel.project.composition.height = 1920
-                    viewModel.persistAndNotify()
+                    viewModel.persistAndNotify(action: "Change Resolution")
                 }
             }
             .controlSize(.small)

@@ -447,4 +447,80 @@ extension SharedCoreTests {
         XCTAssertEqual(dog.evaluate(desiredPlaying: false, at: t0.addingTimeInterval(60)), .none)
         XCTAssertEqual(dog.evaluate(desiredPlaying: true, at: t0.addingTimeInterval(60)), .none)
     }
+
+    // MARK: Undo/redo stack (v1.8.0)
+    func testUndoRedoRoundTripWithLabels() {
+        var stack = UndoStack<Int>(capacity: 50)
+        stack.reset(to: 0)
+        XCTAssertFalse(stack.canUndo)
+        stack.record(newState: 1, label: "Add Scene")
+        stack.record(newState: 2, label: "Delete Scene")
+        XCTAssertEqual(stack.undoLabel, "Delete Scene")
+        XCTAssertEqual(stack.undo()?.snapshot, 1)
+        XCTAssertEqual(stack.undoLabel, "Add Scene")
+        XCTAssertEqual(stack.redoLabel, "Delete Scene")
+        XCTAssertEqual(stack.redo()?.snapshot, 2)
+        XCTAssertFalse(stack.canRedo)
+        XCTAssertEqual(stack.undo()?.snapshot, 1)
+        XCTAssertEqual(stack.undo()?.snapshot, 0)
+        XCTAssertNil(stack.undo())
+    }
+
+    func testUndoCoalescesDragBurstIntoOneStep() {
+        var stack = UndoStack<Int>(capacity: 50, coalesceWindow: 1.0)
+        let t0 = Date(timeIntervalSince1970: 4_000)
+        stack.reset(to: 100)
+        // Timeline trim drag: many records, one undo step.
+        for (i, dur) in [110, 130, 160, 200].enumerated() {
+            stack.record(newState: dur, label: "Trim Scene", coalesce: true,
+                         now: t0.addingTimeInterval(Double(i) * 0.2))
+        }
+        XCTAssertEqual(stack.undoEntries.count, 1)
+        XCTAssertEqual(stack.undo()?.snapshot, 100)
+        XCTAssertEqual(stack.redo()?.snapshot, 200)
+        // Same label after the window is a new step.
+        stack.record(newState: 220, label: "Trim Scene", coalesce: true,
+                     now: t0.addingTimeInterval(5))
+        XCTAssertEqual(stack.undoEntries.count, 2)
+    }
+
+    func testUndoNewEditClearsRedoAndCapDropsOldest() {
+        var stack = UndoStack<Int>(capacity: 3)
+        stack.reset(to: 0)
+        for i in 1...5 { stack.record(newState: i, label: "Edit \(i)") }
+        XCTAssertEqual(stack.undoEntries.count, 3)
+        XCTAssertEqual(stack.undo()?.snapshot, 4)
+        XCTAssertTrue(stack.canRedo)
+        stack.record(newState: 99, label: "Rename Scene")
+        XCTAssertFalse(stack.canRedo)
+        // No-op record (unchanged state) creates no step.
+        let before = stack.undoEntries.count
+        stack.record(newState: 99, label: "Rename Scene")
+        XCTAssertEqual(stack.undoEntries.count, before)
+    }
+
+    func testUndoSilentUpdateAndReset() {
+        var stack = UndoStack<Int>()
+        stack.reset(to: 0)
+        stack.record(newState: 1, label: "Add Scene")
+        stack.silentlyUpdate(to: 2) // render flow state, not an edit
+        XCTAssertEqual(stack.undoEntries.count, 1)
+        XCTAssertEqual(stack.undo()?.snapshot, 0)
+        XCTAssertEqual(stack.redo()?.snapshot, 2)
+        stack.reset(to: 7)
+        XCTAssertFalse(stack.canUndo)
+        XCTAssertFalse(stack.canRedo)
+    }
+
+    func testEditorSnapshotCarriesScript() {
+        var project = RemotionProject(projectName: "Demo")
+        let before = EditorSnapshot(project: project, cleanScript: "old script")
+        project.scenes = []
+        let after = EditorSnapshot(project: project, cleanScript: "new script")
+        var stack = UndoStack<EditorSnapshot>()
+        stack.reset(to: before)
+        stack.record(newState: after, label: "Edit Script")
+        XCTAssertEqual(stack.undo()?.snapshot.cleanScript, "old script")
+        XCTAssertEqual(stack.redo()?.snapshot.cleanScript, "new script")
+    }
 }

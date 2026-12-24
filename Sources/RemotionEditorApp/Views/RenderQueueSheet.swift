@@ -71,7 +71,7 @@ public struct RenderQueueSheet: View {
                         get: { viewModel.project.composition.effectiveBrandEndCardEnabled },
                         set: {
                             viewModel.project.composition.brandEndCardEnabled = $0
-                            viewModel.persistAndNotify()
+                            viewModel.persistAndNotify(action: "Brand End Card")
                         }
                     ))
                     Text(viewModel.project.composition.effectiveBrandEndCardEnabled

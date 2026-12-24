@@ -188,7 +188,7 @@ public struct TimelineView: View {
                             onResizeDelta: { deltaFrames in
                                 let nextDur = max(60, scene.durationFrames + deltaFrames)
                                 viewModel.project.scenes[idx].durationFrames = nextDur
-                                viewModel.persistAndNotify()
+                                viewModel.persistAndNotify(action: "Trim Scene", coalesce: true)
                             }
                         )
                         .offset(x: xOffset)
