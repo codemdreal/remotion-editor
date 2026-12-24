@@ -607,6 +607,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var scriptSource: ScriptSource?
     public var sfxEnabled: Bool?
     public var flowState: ProjectFlowState?
+    /// staticFile() path of the user's own logo from assets/, e.g. "assets/logo.svg".
+    public var logoPath: String?
 
     public init(
         id: String = "MainVideo",
@@ -626,7 +628,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         languages: [LanguageAllocation]? = nil,
         scriptSource: ScriptSource? = nil,
         sfxEnabled: Bool? = nil,
-        flowState: ProjectFlowState? = nil
+        flowState: ProjectFlowState? = nil,
+        logoPath: String? = nil
     ) {
         self.id = id
         self.width = width
@@ -646,6 +649,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.scriptSource = scriptSource
         self.sfxEnabled = sfxEnabled
         self.flowState = flowState
+        self.logoPath = logoPath
     }
 
     public init(from decoder: Decoder) throws {
@@ -668,6 +672,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.scriptSource = try? c.decodeIfPresent(ScriptSource.self, forKey: .scriptSource)
         self.sfxEnabled = try? c.decodeIfPresent(Bool.self, forKey: .sfxEnabled)
         self.flowState = try? c.decodeIfPresent(ProjectFlowState.self, forKey: .flowState)
+        self.logoPath = try? c.decodeIfPresent(String.self, forKey: .logoPath)
     }
 
     /// Effective workflow state; legacy projects with audio count as synced.

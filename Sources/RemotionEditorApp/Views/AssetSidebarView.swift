@@ -6,6 +6,8 @@ public struct AssetSidebarView: View {
     @ObservedObject var viewModel: EditorViewModel
     @State private var showAudioImporter = false
     @State private var showSampleImporter = false
+    @State private var showAssetImporter = false
+    @State private var assetDropTargeted = false
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -26,7 +28,7 @@ public struct AssetSidebarView: View {
                     // 1. Sample Folder (Strictly isolated to this project)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
-                            Text("SAMPLE FOLDER")
+                            Text("SAMPLE (STYLE REFERENCE ONLY)")
                                 .font(.caption2.bold())
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -66,6 +68,78 @@ public struct AssetSidebarView: View {
                                 .padding(.vertical, 4)
                             }
                         }
+                    }
+
+                    Divider()
+
+
+                    Divider()
+
+                    // Assets to USE in the video (logo replaces sample logo)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("ASSETS (USE IN VIDEO)")
+                                .font(.caption2.bold())
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button { viewModel.copyAssetsFolderPath() } label: {
+                                Image(systemName: "doc.on.doc").font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Copy assets/ folder path")
+                            Button { viewModel.openAssetsFolder() } label: {
+                                Image(systemName: "folder").font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Open assets/ folder")
+                            Button { showAssetImporter = true } label: {
+                                Label("Add", systemImage: "plus.circle").font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Add logo/image/clip to assets/")
+                        }
+                        .padding(.horizontal, 12)
+
+                        Text("Drop your logo (logo.svg/png), images or clips here. Logo replaces the sample video's logo.")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 12)
+
+                        if viewModel.assetFiles.isEmpty {
+                            Text("No assets yet — drag files here or click Add.")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 12)
+                        } else {
+                            ForEach(viewModel.assetFiles, id: \.name) { asset in
+                                HStack(spacing: 8) {
+                                    Image(systemName: asset.kind == .logo ? "seal.fill" : asset.kind == .video ? "film" : asset.kind == .audio ? "waveform" : "photo")
+                                        .foregroundStyle(asset.kind == .logo ? .green : .secondary)
+                                    Text(asset.name)
+                                        .font(.caption.bold())
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if asset.kind == .logo {
+                                        Text("LOGO").font(.caption2.bold()).foregroundStyle(.green)
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 4)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .background(assetDropTargeted ? Color.green.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+                    .onDrop(of: [.fileURL], isTargeted: $assetDropTargeted) { providers in
+                        for provider in providers {
+                            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                                if let url {
+                                    DispatchQueue.main.async { viewModel.importAssetFile(from: url) }
+                                }
+                            }
+                        }
+                        return true
                     }
 
                     Divider()
@@ -185,6 +259,15 @@ public struct AssetSidebarView: View {
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
                 viewModel.importAudio(from: url)
+            }
+        }
+        .fileImporter(
+            isPresented: $showAssetImporter,
+            allowedContentTypes: [.image, .movie, .audio, .data],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                urls.forEach { viewModel.importAssetFile(from: $0) }
             }
         }
         .fileImporter(

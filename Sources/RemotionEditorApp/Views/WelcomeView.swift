@@ -38,7 +38,7 @@ public struct WelcomeView: View {
                                 Text("Create New Video Project")
                                     .font(.headline)
                                     .foregroundStyle(.primary)
-                                Text("Scaffolds codes/, outputs/, sample/, scripts/, .mcp.json & AGENTS.md")
+                                Text("Scaffolds codes/, outputs/, sample/, assets/, scripts/, audio/, .mcp.json & AGENTS.md")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }

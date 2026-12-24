@@ -6,6 +6,7 @@ import { fade } from '@remotion/transitions/fade';
 import { slide } from '@remotion/transitions/slide';
 import { wipe } from '@remotion/transitions/wipe';
 import { ElementOffset } from './components/DraggableElement';
+import { BrandLogo } from './components/BrandLogo';
 import { BlankTitleScene } from './scenes/BlankTitleScene';
 import { Scene01Hook } from './scenes/Scene01Hook';
 import { Scene02PainFiles } from './scenes/Scene02PainFiles';
@@ -52,6 +53,7 @@ export type DynamicProjectProps = {
     height: number;
     fps: number;
     brandName: string;
+    logoPath?: string | null;
     websiteUrl: string;
     ctaText: string;
     headlineTag: string;
@@ -177,6 +179,11 @@ export const DynamicComposition: React.FC<DynamicProjectProps> = ({ projectName,
           ))}
         </TransitionSeries>
       )}
+      {composition.logoPath ? (
+        <div style={{ position: 'absolute', top: 36, left: 40, zIndex: 50 }}>
+          <BrandLogo logoPath={composition.logoPath} />
+        </div>
+      ) : null}
     </AbsoluteFill>
   );
 };

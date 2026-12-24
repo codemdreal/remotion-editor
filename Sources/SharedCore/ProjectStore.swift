@@ -22,7 +22,7 @@ public final class ProjectStore {
     public init() {}
 
     /// Resolves either a project root folder (containing `codes/`) or a direct Remotion code folder.
-    public func resolveDirectories(from url: URL) -> (rootURL: URL, codesURL: URL, outputsURL: URL, sampleURL: URL) {
+    public func resolveDirectories(from url: URL) -> (rootURL: URL, codesURL: URL, outputsURL: URL, sampleURL: URL, assetsURL: URL) {
         let fm = FileManager.default
         let codesChild = url.appendingPathComponent("codes")
         if fm.fileExists(atPath: codesChild.path) {
@@ -30,7 +30,8 @@ public final class ProjectStore {
                 rootURL: url,
                 codesURL: codesChild,
                 outputsURL: url.appendingPathComponent("outputs"),
-                sampleURL: url.appendingPathComponent("sample")
+                sampleURL: url.appendingPathComponent("sample"),
+                assetsURL: url.appendingPathComponent("assets")
             )
         }
         // If user opened `<ProjectRoot>/codes`, infer parent as root if `outputs` or `sample` exists
@@ -40,14 +41,16 @@ public final class ProjectStore {
                 rootURL: parent,
                 codesURL: url,
                 outputsURL: parent.appendingPathComponent("outputs"),
-                sampleURL: parent.appendingPathComponent("sample")
+                sampleURL: parent.appendingPathComponent("sample"),
+                assetsURL: parent.appendingPathComponent("assets")
             )
         }
         return (
             rootURL: url,
             codesURL: url,
             outputsURL: url.appendingPathComponent("outputs"),
-            sampleURL: url.appendingPathComponent("sample")
+            sampleURL: url.appendingPathComponent("sample"),
+            assetsURL: url.appendingPathComponent("assets")
         )
     }
 
@@ -251,8 +254,9 @@ public final class ProjectStore {
         let sampleURL = rootURL.appendingPathComponent("sample")
         let scriptsURL = rootURL.appendingPathComponent("scripts")
         let audioURL = rootURL.appendingPathComponent("audio")
+        let assetsURL = rootURL.appendingPathComponent("assets")
 
-        for dir in [rootURL, codesURL, outputsURL, sampleURL, scriptsURL, audioURL] {
+        for dir in [rootURL, codesURL, outputsURL, sampleURL, assetsURL, scriptsURL, audioURL] {
             if !fm.fileExists(atPath: dir.path) {
                 try fm.createDirectory(at: dir, withIntermediateDirectories: true)
             }
@@ -317,6 +321,8 @@ public final class ProjectStore {
         if !brandName.isEmpty { project.composition.brandName = brandName }
         if !websiteUrl.isEmpty { project.composition.websiteUrl = websiteUrl }
         if !ctaText.isEmpty { project.composition.ctaText = ctaText }
+        _ = ProjectAssets.applyLogo(rootURL: rootURL, project: &project)
+        ProjectAssets.syncAssetsToPublic(rootURL: rootURL, codesURL: codesURL)
         try save(project, to: codesURL)
 
         // Generate two separate voiceover script files (with timestamps & clean without timestamps) if enabled
@@ -374,7 +380,8 @@ public final class ProjectStore {
         ## Folders
         - `codes/` — Remotion project source, `project.remotion.json`, and assets
         - `outputs/` — Rendered MP4 exports
-        - `sample/` — Reference videos and source materials (ONLY follow samples in this folder)
+        - `sample/` — Reference/sample video to follow for STYLE only. Never ship its branding/logo.
+        - `assets/` — Files to USE in the video: your logo (`logo.svg`/`logo.png` replaces the sample's logo automatically), images, clips. Synced to `codes/public/assets/` on rebuild for `staticFile("assets/...")`
         - `scripts/` — Voiceover scripts (`voiceover-script-with-timestamps.txt` and `voiceover-script-clean.txt`), editable
         - `audio/` — Drop the finished voiceover here (`voiceover.mp3` / `.wav`); the app detects it, retimes every scene to the real speech pauses, and only then unlocks rendering
 
@@ -394,10 +401,12 @@ public final class ProjectStore {
         Before writing or modifying any video code in this workspace, you MUST read and follow:
         - Remotion best practices: follow the official Remotion documentation for compositions, sequences, and rendering.
 
-        ## Strict Sample & Asset Isolation Rule
-        - **ONLY** use reference videos, colors, pacing, typography, and motion patterns found inside `\(sampleURL.path)`.
-        - **NEVER** copy, reuse, or fall back to scenes, color themes, or sample assets from `video 1` or any other unrelated project directory.
-        - Design every scene in `codes/src/scenes/` freshly to match the sample video(s) inside `\(sampleURL.path)` and the target duration of **\(targetDurationSeconds) seconds**.
+        ## Sample vs Assets (MANDATORY)
+        - `sample/` (`\(sampleURL.path)`) = STYLE REFERENCE ONLY: follow its pacing, typography, motion, layout. **NEVER ship its branding** — if the sample shows another logo/brand, do NOT use it.
+        - `assets/` (`\(assetsURL.path)`) = files to USE in the video, exactly as given. `assets/logo.svg`/`logo.png` is the user's own logo and REPLACES the sample logo everywhere; composition `logoPath` points to it. Never AI-draw or redraw a logo.
+        - Use other assets (images/clips) via `staticFile("assets/<name>")`; they sync to `codes/public/assets/` on rebuild (`list_assets` MCP tool shows them).
+        - **NEVER** copy scenes/themes from `video 1` or any other unrelated project directory.
+        - Design every scene in `codes/src/scenes/` freshly to match the sample style and the target duration of **\(targetDurationSeconds) seconds**.
 
         ## Language & Script Rules
         - **Target Languages & Ratios**: \(langSummary)
@@ -412,7 +421,8 @@ public final class ProjectStore {
         - **Workspace Path**: `\(rootURL.path)`
         - **Codes Directory**: `\(codesURL.path)`
         - **Outputs Directory**: `\(outputsURL.path)`
-        - **Sample Directory**: `\(sampleURL.path)`
+        - **Sample Directory**: `\(sampleURL.path)` (style reference only)
+        - **Assets Directory**: `\(assetsURL.path)` (use these exact files; logo here replaces sample logo)
         - **Scripts Directory**: `\(scriptsURL.path)`
         - **Target Duration**: \(targetDurationSeconds) seconds (\(targetDurationSeconds * fps) frames)
         - **Aspect Ratio**: \(ratioLabel)
@@ -462,6 +472,8 @@ public final class ProjectStore {
 
     public func scriptsDirectory(rootURL: URL) -> URL { rootURL.appendingPathComponent("scripts") }
     public func audioDirectory(rootURL: URL) -> URL { rootURL.appendingPathComponent("audio") }
+    public func assetsDirectory(rootURL: URL) -> URL { ProjectAssets.assetsDirectory(rootURL: rootURL) }
+    public func sampleDirectory(rootURL: URL) -> URL { ProjectAssets.sampleDirectory(rootURL: rootURL) }
     public func timedScriptURL(rootURL: URL) -> URL {
         scriptsDirectory(rootURL: rootURL).appendingPathComponent("voiceover-script-with-timestamps.txt")
     }
@@ -603,6 +615,12 @@ public final class ProjectStore {
 
     public func rebuildPlayerBundle(codesURL: URL, force: Bool = false) -> RebuildResult {
         let fm = FileManager.default
+        // assets/ -> codes/public/assets/ so staticFile() works; refresh logoPath.
+        let resolvedDirs = resolveDirectories(from: codesURL)
+        ProjectAssets.syncAssetsToPublic(rootURL: resolvedDirs.rootURL, codesURL: codesURL)
+        if var proj = try? load(from: codesURL), ProjectAssets.applyLogo(rootURL: resolvedDirs.rootURL, project: &proj) {
+            try? save(proj, to: codesURL)
+        }
         let playerJS = codesURL.appendingPathComponent("public/player.js")
         let playerHost = codesURL.appendingPathComponent("src/PlayerHost.tsx")
         let esbuildBin = codesURL.appendingPathComponent("node_modules/.bin/esbuild")

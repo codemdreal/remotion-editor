@@ -23,6 +23,8 @@ public final class EditorViewModel: ObservableObject {
     @Published public var outputsDirectory: URL?
     @Published public var sampleDirectory: URL?
     @Published public var sampleFiles: [URL] = []
+    @Published public var assetsDirectory: URL?
+    @Published public var assetFiles: [ProjectAssetFile] = []
     @Published public var webReloadTick: Int = 0
     @Published public var currentFrame: Int = 0
     @Published public var isPlaying: Bool = false
@@ -239,6 +241,7 @@ public final class EditorViewModel: ObservableObject {
         self.projectDirectory = resolved.codesURL
         self.outputsDirectory = resolved.outputsURL
         self.sampleDirectory = resolved.sampleURL
+        self.assetsDirectory = resolved.assetsURL
         self.project = loaded
         self.selectedSceneId = loaded.scenes.first?.id
         self.currentFrame = loaded.scenes.isEmpty ? 0 : min(25, max(0, loaded.totalDurationFrames - 1))
@@ -323,6 +326,51 @@ public final class EditorViewModel: ObservableObject {
         }
     }
 
+    public func refreshAssetFiles() {
+        guard let root = projectRootDirectory else { assetFiles = []; return }
+        assetFiles = ProjectAssets.listAssets(rootURL: root)
+    }
+
+    public func importAssetFile(from sourceURL: URL) {
+        guard let assetsDir = assetsDirectory, let root = projectRootDirectory else { return }
+        try? FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let dest = assetsDir.appendingPathComponent(sourceURL.lastPathComponent)
+        if sourceURL != dest {
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.copyItem(at: sourceURL, to: dest)
+        }
+        if let codes = projectDirectory {
+            ProjectAssets.syncAssetsToPublic(rootURL: root, codesURL: codes)
+            var proj = project
+            if ProjectAssets.applyLogo(rootURL: root, project: &proj) {
+                project = proj
+                persistAndNotify()
+            }
+        }
+        refreshAssetFiles()
+        webReloadTick += 1
+        statusMessage = "Added asset: \(sourceURL.lastPathComponent)"
+    }
+
+    public func copyAssetsFolderPath() {
+        guard let url = assetsDirectory else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.path, forType: .string)
+        statusMessage = "Assets folder path copied"
+    }
+
+    public func openAssetsFolder() {
+        guard let url = assetsDirectory else { return }
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
+    public func openSampleFolder() {
+        guard let url = sampleDirectory else { return }
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(url)
+    }
+
     public func refreshSampleFiles() {
         guard let sampleDir = sampleDirectory,
               let files = try? FileManager.default.contentsOfDirectory(at: sampleDir, includingPropertiesForKeys: nil) else {
@@ -331,6 +379,7 @@ public final class EditorViewModel: ObservableObject {
         }
         sampleFiles = files.filter { !$0.lastPathComponent.hasPrefix(".") }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        refreshAssetFiles()
     }
 
     public func importSampleFile(from sourceURL: URL) {
@@ -426,6 +475,7 @@ public final class EditorViewModel: ObservableObject {
         self.projectDirectory = rootURL.appendingPathComponent("codes")
         self.outputsDirectory = rootURL.appendingPathComponent("outputs")
         self.sampleDirectory = rootURL.appendingPathComponent("sample")
+        self.assetsDirectory = rootURL.appendingPathComponent("assets")
         self.project = created
         self.selectedSceneId = created.scenes.first?.id
         self.currentFrame = 0

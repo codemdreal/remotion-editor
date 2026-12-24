@@ -151,4 +151,49 @@ extension SharedCoreTests {
         XCTAssertEqual(legacy.composition.effectiveFlowState, .scriptReady)
         XCTAssertTrue(legacy.composition.effectiveSfxEnabled)
     }
+
+    func testAssetClassificationAndLogoDetection() throws {
+        XCTAssertEqual(ProjectAssetKind.classify(filename: "logo.svg"), .logo)
+        XCTAssertEqual(ProjectAssetKind.classify(filename: "Logo.PNG"), .logo)
+        XCTAssertEqual(ProjectAssetKind.classify(filename: "photo.jpg"), .image)
+        XCTAssertEqual(ProjectAssetKind.classify(filename: "clip.mp4"), .video)
+        XCTAssertEqual(ProjectAssetKind.classify(filename: "my-logo.svg"), .image)
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("assets-test-\(UUID().uuidString)")
+        let assets = ProjectAssets.assetsDirectory(rootURL: root)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("png".utf8).write(to: assets.appendingPathComponent("logo.png"))
+        try Data("svg".utf8).write(to: assets.appendingPathComponent("logo.svg"))
+        try Data("img".utf8).write(to: assets.appendingPathComponent("hero.jpg"))
+        try Data("x".utf8).write(to: assets.appendingPathComponent(".hidden"))
+
+        XCTAssertEqual(ProjectAssets.listAssets(rootURL: root).map(\.name), ["hero.jpg", "logo.png", "logo.svg"])
+        XCTAssertEqual(ProjectAssets.detectLogo(rootURL: root)?.staticPath, "assets/logo.svg") // svg preferred
+
+        var project = RemotionProject(projectName: "Assets")
+        XCTAssertTrue(ProjectAssets.applyLogo(rootURL: root, project: &project))
+        XCTAssertEqual(project.composition.logoPath, "assets/logo.svg")
+        XCTAssertFalse(ProjectAssets.applyLogo(rootURL: root, project: &project))
+        // sample/ scaffolded alongside assets/
+        XCTAssertTrue(FileManager.default.fileExists(atPath: ProjectAssets.sampleDirectory(rootURL: root).path))
+    }
+
+    func testSyncAssetsToPublicAndStaleRemoval() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sync-test-\(UUID().uuidString)")
+        let codes = root.appendingPathComponent("codes")
+        let assets = ProjectAssets.assetsDirectory(rootURL: root)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: codes, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("svg".utf8).write(to: assets.appendingPathComponent("logo.svg"))
+
+        XCTAssertEqual(ProjectAssets.syncAssetsToPublic(rootURL: root, codesURL: codes), ["logo.svg"])
+        let synced = codes.appendingPathComponent("public/assets/logo.svg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: synced.path))
+
+        try FileManager.default.removeItem(at: assets.appendingPathComponent("logo.svg"))
+        XCTAssertEqual(ProjectAssets.syncAssetsToPublic(rootURL: root, codesURL: codes), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: synced.path))
+    }
 }

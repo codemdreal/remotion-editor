@@ -48,7 +48,7 @@ final class MCPHandler {
                 "capabilities": .object(["tools": .object([:])]),
                 "serverInfo": .object([
                     "name": .string("remotion-editor-mcp"),
-                    "version": .string("1.2.0")
+                    "version": .string("1.3.0")
                 ])
             ])
             return RPCResponse(id: req.id, result: res, error: nil)
@@ -179,7 +179,7 @@ final class MCPHandler {
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue), SFX: \(sfxEnabled ? "on" : "off"). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), \(targetDuration)s @ \(fps)fps). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue), SFX: \(sfxEnabled ? "on" : "off"). Folders: sample/ = style reference only (never ship its branding), assets/ = your logo/images/clips to USE (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -199,7 +199,7 @@ final class MCPHandler {
                 let data = try JSONEncoder().encode(proj)
                 let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
                 let root = store.resolveDirectories(from: url).rootURL
-                return textResult("flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path)\n" + jsonStr)
+                return textResult("flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
 
             case "update_brand_props":
                 guard let url = await resolveProjectURL(args) else {
@@ -210,6 +210,7 @@ final class MCPHandler {
                 if let v = args["websiteUrl"]?.stringValue { proj.composition.websiteUrl = v }
                 if let v = args["ctaText"]?.stringValue { proj.composition.ctaText = v }
                 if let v = args["headlineTag"]?.stringValue { proj.composition.headlineTag = v }
+                if let v = args["logoPath"]?.stringValue { proj.composition.logoPath = v.isEmpty ? nil : v }
                 if let v = args["width"]?.doubleValue { proj.composition.width = Int(v) }
                 if let v = args["height"]?.doubleValue { proj.composition.height = Int(v) }
                 if let v = args["fps"]?.doubleValue { proj.composition.fps = Int(v) }
@@ -418,6 +419,21 @@ final class MCPHandler {
                 }
                 return textResult("Timed out after \(Int(timeout))s waiting for audio in \(store.audioDirectory(rootURL: root).path). State unchanged.", isError: true)
 
+            case "list_assets", "list_sample":
+                guard let url = await resolveProjectURL(args) else {
+                    return textResult("No active project", isError: true)
+                }
+                let root = store.resolveDirectories(from: url).rootURL
+                let isAssets = name == "list_assets"
+                let files = isAssets ? ProjectAssets.listAssets(rootURL: root) : ProjectAssets.listSample(rootURL: root)
+                let folder = isAssets ? store.assetsDirectory(rootURL: root).path : store.sampleDirectory(rootURL: root).path
+                if files.isEmpty {
+                    return textResult("\(isAssets ? "assets" : "sample")/ is empty. Folder: \(folder)" + (isAssets ? " Drop logo.svg/logo.png, images or clips there; logo replaces the sample logo." : " Drop a reference video there (style only, never ship its branding)."))
+                }
+                let lines = files.map { "- \($0.name) (\($0.kind.rawValue))" + (isAssets ? " staticFile(\"\($0.staticPath)\")" : "") }.joined(separator: "\n")
+                let logoNote = isAssets ? (ProjectAssets.detectLogo(rootURL: root).map { "\nLogo: \($0.staticPath) (composition.logoPath)" } ?? "\nNo logo.* in assets/ yet.") : ""
+                return textResult("\(isAssets ? "assets" : "sample")/ (\(folder)):\n" + lines + logoNote)
+
             case "get_selected_area":
                 if let resp = await ipc.send(IPCCommand(action: "get_selection")),
                    resp.ok,
@@ -570,7 +586,7 @@ final class MCPHandler {
 
         return .array([
             tool("list_scene_types", "List all available built-in Remotion scene types.", [:]),
-            tool("create_project_from_template", "Create a new structured Remotion video workspace (codes/, outputs/, sample/, .mcp.json, AGENTS.md, README.md). Defaults to a clean blank project.", [
+            tool("create_project_from_template", "Create a new structured Remotion video workspace (codes/, outputs/, sample/ style-reference, assets/ logo+images to use, scripts/, audio/, .mcp.json, AGENTS.md, README.md). Defaults to a clean blank project.", [
                 "projectName": .object(["type": .string("string")]),
                 "destinationPath": .object(["type": .string("string")]),
                 "templateKind": .object(["type": .string("string")]),
@@ -651,6 +667,12 @@ final class MCPHandler {
             tool("wait_for_audio", "Block until voiceover audio appears in audio/ (timeoutSeconds, default 600), then sync scenes to it.", [
                 "projectPath": .object(["type": .string("string")]),
                 "timeoutSeconds": .object(["type": .string("number")])
+            ]),
+            tool("list_assets", "List assets/ files to USE in the video (logo/images/clips) with staticFile paths; assets/logo.* replaces the sample logo.", [
+                "projectPath": .object(["type": .string("string")])
+            ]),
+            tool("list_sample", "List sample/ reference files (style only — never ship sample branding/logo).", [
+                "projectPath": .object(["type": .string("string")])
             ]),
             tool("get_selected_area", "Get the exact region, frame, source file, and elements currently selected by the user's mouse on the video canvas.", [
                 "projectPath": .object(["type": .string("string")])
