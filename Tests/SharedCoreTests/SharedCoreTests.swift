@@ -640,14 +640,17 @@ extension SharedCoreTests {
     }
 
     func testSentenceSceneRetimingCutsOnlyOnSentenceStarts() {
+        let sentences: [AlignedSentence] = (0..<6).map { i in
+            let start = Double(i) * 2
+            let words = [
+                AlignedWord(word: "Sentence", start: start, end: start + 0.9),
+                AlignedWord(word: "\(i).", start: start + 0.9, end: start + 1.8)
+            ]
+            return AlignedSentence(text: "Sentence \(i).", start: start, end: start + 1.8, words: words)
+        }
         let alignment = VoiceAlignment(
             audioFile: "voiceover.mp3", model: "test", durationSeconds: 12,
-            sentences: (0..<6).map { i in
-                AlignedSentence(
-                    text: "Sentence \(i).", start: Double(i) * 2, end: Double(i) * 2 + 1.8,
-                    words: [AlignedWord(word: "Sentence", start: Double(i) * 2, end: Double(i) * 2 + 0.9),
-                            AlignedWord(word: "\(i).", start: Double(i) * 2 + 0.9, end: Double(i) * 2 + 1.8)])
-            })
+            sentences: sentences)
         let scenes = (0..<3).map { _ in SceneClip(type: .blankTitle, title: "S", transitionIn: TransitionSpec(type: .none, durationFrames: 0)) }
         let retimed = SentenceSceneRetiming.retime(scenes: scenes, alignment: alignment, fps: 30)
         // 12.4s total, 3 scenes grouped 2 sentences each: ~4.13s scenes.

@@ -252,7 +252,7 @@ public struct WorkspaceView: View {
         .help("More: New Video, Open Project, Open in Antigravity, Refresh Preview")
     }
 
-    private var newVideoButton -> some View {
+    private var newVideoButton: some View {
         Button {
             viewModel.showNewProjectSheet = true
         } label: {
@@ -263,7 +263,7 @@ public struct WorkspaceView: View {
         .help("Create a new video project")
     }
 
-    private var openProjectButton -> some View {
+    private var openProjectButton: some View {
         Button {
             openProjectPanel()
         } label: {
@@ -274,7 +274,7 @@ public struct WorkspaceView: View {
         .help("Open an existing Remotion project")
     }
 
-    private var antigravityButton -> some View {
+    private var antigravityButton: some View {
         Button {
             viewModel.openInAntigravityIDE()
         } label: {
@@ -285,7 +285,7 @@ public struct WorkspaceView: View {
         .help("Open project workspace in Antigravity IDE")
     }
 
-    private var refreshButton -> some View {
+    private var refreshButton: some View {
         Button {
             viewModel.rebuildAndReloadPreview()
         } label: {

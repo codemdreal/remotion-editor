@@ -122,8 +122,8 @@ public final class IPCServer {
         var headers: [String: String] = [:]
         for line in headerText.split(separator: "\r\n").dropFirst() {
             if let colon = line.firstIndex(of: ":") {
-                let key = line[..<colon].trimmingCharacters(in: .whitespace).lowercased()
-                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespace)
+                let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+                let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
                 headers[key] = value
             }
         }
