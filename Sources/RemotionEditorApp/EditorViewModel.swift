@@ -999,14 +999,36 @@ public final class EditorViewModel: ObservableObject {
             : "Added audio \(clip.name) to audio/ (timeline unchanged)"
     }
 
+    /// Remove an audio track AND its file (v2.3.1). Deleting only the
+    /// layer left the file in audio/, so the folder watch synced it
+    /// straight back. Removing the last voiceover returns the project
+    /// to waiting-for-audio. Undo restores the layer (not the file).
     public func removeAudioTrack(id: String) {
+        guard let track = project.audioTracks.first(where: { $0.id == id }) else { return }
         project.audioTracks.removeAll(where: { $0.id == id })
         audioWaveforms.removeValue(forKey: id)
         if selectedAudioId == id {
             selectedAudioId = project.audioTracks.first?.id
         }
+        if let root = projectRootDirectory {
+            let fm = FileManager.default
+            let fileName = (track.filePath as NSString).lastPathComponent
+            if !fileName.isEmpty {
+                try? fm.removeItem(at: store.audioDirectory(rootURL: root).appendingPathComponent(fileName))
+                if let codes = projectDirectory {
+                    try? fm.removeItem(at: codes.appendingPathComponent("public").appendingPathComponent(fileName))
+                }
+            }
+            if track.kind == .voiceover {
+                lastSeenVoiceoverPath = nil
+                lastSeenVoiceoverSize = -1
+                if !project.audioTracks.contains(where: { $0.kind == .voiceover }) {
+                    project.composition.flowState = .waitingForAudio
+                }
+            }
+        }
         persistAndNotify(action: "Remove Audio Track")
-        statusMessage = "Removed audio layer"
+        statusMessage = "Removed \(track.name) — file deleted from audio/"
     }
 
     public func updateAudioStartFrame(id: String, startFrame: Int) {

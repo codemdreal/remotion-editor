@@ -206,6 +206,7 @@ public struct AssetSidebarView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     .buttonStyle(.plain)
+                                    .help("Remove this audio (deletes the file from audio/)")
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 4)
