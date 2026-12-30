@@ -48,7 +48,7 @@ final class MCPHandler {
                 "capabilities": .object(["tools": .object([:])]),
                 "serverInfo": .object([
                     "name": .string("remotion-editor-mcp"),
-                    "version": .string("1.3.0")
+                    "version": .string("1.4.0")
                 ])
             ])
             return RPCResponse(id: req.id, result: res, error: nil)
@@ -234,10 +234,19 @@ final class MCPHandler {
                     return textResult("No active project", isError: true)
                 }
                 let proj = try store.load(from: url)
-                let data = try JSONEncoder().encode(proj)
-                let jsonStr = String(data: data, encoding: .utf8) ?? "{}"
                 let root = store.resolveDirectories(from: url).rootURL
-                return textResult("duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none")\n" + jsonStr)
+                // Summary by default (v2.2.0 token economy); full=true appends
+                // the whole project JSON only when explicitly requested.
+                let sceneLines = proj.scenes.enumerated().map {
+                    "scene[\($0.offset)] id=\($0.element.id) type=\($0.element.type.rawValue) title=\"\($0.element.title)\" frames=\($0.element.durationFrames)"
+                }.joined(separator: "\n")
+                var stateText = "duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none") scenes=\(proj.scenes.count) totalFrames=\(proj.totalDurationFrames)\n" + sceneLines
+                if args["full"]?.boolValue == true,
+                   let data = try? JSONEncoder().encode(proj),
+                   let jsonStr = String(data: data, encoding: .utf8) {
+                    stateText += "\n" + jsonStr
+                }
+                return textResult(stateText)
 
             case "update_brand_props":
                 guard let url = await resolveProjectURL(args) else {
@@ -523,11 +532,26 @@ final class MCPHandler {
                     return textResult("No active project", isError: true)
                 }
                 let root = store.resolveDirectories(from: url).rootURL
-                guard let data = try? Data(contentsOf: store.alignmentURL(rootURL: root)),
-                      let text = String(data: data, encoding: .utf8) else {
+                guard let alignment = store.readAlignment(rootURL: root) else {
                     return textResult("No alignment.json yet — sync audio first, then align_audio. First run downloads the Whisper small model (~460 MB) once.", isError: true)
                 }
-                return textResult(text)
+                // Sentences only by default (v2.2.0); word timings on demand.
+                switch (args["level"]?.stringValue ?? "sentences").lowercased() {
+                case "words":
+                    guard let idx = args["sentenceIndex"]?.doubleValue.map({ Int($0) }),
+                          let text = alignment.compactWordsText(sentenceIndex: idx) else {
+                        return textResult("level=words needs a valid sentenceIndex (0..<\(alignment.sentences.count)). Fetch words one sentence at a time.", isError: true)
+                    }
+                    return textResult(text)
+                case "full":
+                    guard let data = try? Data(contentsOf: store.alignmentURL(rootURL: root)),
+                          let text = String(data: data, encoding: .utf8) else {
+                        return textResult("alignment.json unreadable.", isError: true)
+                    }
+                    return textResult(text)
+                default:
+                    return textResult("sentences=\(alignment.sentences.count) duration=\(String(format: "%.2f", alignment.durationSeconds))s (word times: level=words, sentenceIndex=N)\n" + alignment.summary.compactText)
+                }
 
             case "list_assets", "list_sample":
                 guard let url = await resolveProjectURL(args) else {
@@ -746,7 +770,7 @@ final class MCPHandler {
 
         return .array([
             tool("list_scene_types", "List all available built-in Remotion scene types.", [:]),
-            tool("create_project_from_template", "Create a new structured Remotion video workspace. mode=fromSample needs NO template: AI analyses the sample/ video and builds from scratch in its style; mode=template uses templateKind.  (codes/, outputs/, sample/ style-reference, assets/ logo+images to use, scripts/, audio/, .mcp.json, AGENTS.md, README.md). Defaults to a clean blank project.", [
+            tool("create_project_from_template", "Create structured Remotion workspace (codes/, outputs/, sample/ style, assets/ files to use, scripts/, audio/, AGENTS.md). mode=fromSample: no template, build from sample style. Default blank.", [
                 "projectName": .object(["type": .string("string")]),
                 "destinationPath": .object(["type": .string("string")]),
                 "mode": .object(["type": .string("string"), "description": .string("template (default, use templateKind) or fromSample (NO template: AI analyses sample/ video and builds scenes from scratch in that style)")]),
@@ -758,7 +782,7 @@ final class MCPHandler {
                 "height": .object(["type": .string("number")]),
                 "fps": .object(["type": .string("number")]),
                 "targetDurationSeconds": .object(["type": .string("number"), "description": .string("Planning target seconds (flexible, not exact)")]),
-                "durationMode": .object(["type": .string("string"), "description": .string("flexible = target ± tolerance (default), range = custom min-max, noFixed = no fixed length, cover everything. Content is never cut for exact seconds; audio decides final length")]),
+                "durationMode": .object(["type": .string("string"), "description": .string("flexible (default) | range | noFixed; never cut content for seconds")]),
                 "durationToleranceSeconds": .object(["type": .string("number"), "description": .string("Plus/minus seconds for flexible mode, e.g. 30 or 40")]),
                 "durationMinSeconds": .object(["type": .string("number")]),
                 "durationMaxSeconds": .object(["type": .string("number")]),
@@ -771,7 +795,7 @@ final class MCPHandler {
                 "scriptNotes": .object(["type": .string("string"), "description": .string("Optional angle/notes for the generated script")]),
                 "scriptSource": .object(["type": .string("string"), "description": .string("user = user provides script, ai = generate with timestamps")]),
                 "sfxEnabled": .object(["type": .string("boolean")]),
-                "exportFormats": .object(["type": .string("array"), "description": .string("Multi-format export defaults, any of 16:9 (1920x1080), 9:16 (1080x1920), 1:1 (1080x1080), 4:5 (1080x1350). Scenes must be responsive with per-format safe zones")]),
+                "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5; scenes responsive")]),
                 "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand/logo/CTA end card at the end (default true). False = no end card, ends on last content scene")]),
                 "userScript": .object(["type": .string("string")]),
                 "languages": .object(["type": .string("array")])
@@ -779,8 +803,9 @@ final class MCPHandler {
             tool("open_project", "Open an existing Remotion project directory.", [
                 "projectPath": .object(["type": .string("string")])
             ], ["projectPath"]),
-            tool("get_project_state", "Get the current RemotionProject JSON state (scenes, audio, composition settings).", [
-                "projectPath": .object(["type": .string("string")])
+            tool("get_project_state", "Project summary: flow state, canRender, scene list. full=true appends whole project JSON (token-heavy, avoid).", [
+                "projectPath": .object(["type": .string("string")]),
+                "full": .object(["type": .string("boolean"), "description": .string("Append full JSON; default false")])
             ]),
             tool("update_brand_props", "Update global brand name, website URL, CTA text, headline, or video dimensions.", [
                 "projectPath": .object(["type": .string("string")]),
@@ -832,7 +857,7 @@ final class MCPHandler {
             tool("sync_scenes_to_audio", "Automatically align scene durations to detected voiceover pauses.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
-            tool("set_script", "Save/replace the plain voiceover script (user-editable); timestamped + ElevenLabs expression versions regenerate (a hand-edited expression version is preserved). version=expression instead saves hand-tuned ElevenLabs [expression] tags as-is, no timestamps. Editing after audio sync returns project to waitingForAudio.", [
+            tool("set_script", "Save plain script; timestamped + expression versions regenerate (hand-edited expression preserved). version=expression saves [tags] as-is. Edit after sync -> waitingForAudio.", [
                 "projectPath": .object(["type": .string("string")]),
                 "script": .object(["type": .string("string")]),
                 "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("expression")])])
@@ -848,12 +873,14 @@ final class MCPHandler {
                 "projectPath": .object(["type": .string("string")]),
                 "timeoutSeconds": .object(["type": .string("number")])
             ]),
-            tool("align_audio", "Whisper-align the voiceover to the script: writes alignment.json with BOTH sentence start/end AND word-by-word times inside each sentence (script text is truth, misheard words still map to the right sentence), retimes scenes to sentence boundaries. First run downloads the Whisper small model (~460 MB) once into the app support folder, then offline. Falls back to pause sync with a clear note if Whisper is unavailable.", [
+            tool("align_audio", "Whisper-align voiceover to script (sentence + word times, script is truth), retime scenes to sentence boundaries. First run downloads Whisper small (~460 MB) once. Pause-sync fallback with note if unavailable.", [
                 "projectPath": .object(["type": .string("string")]),
                 "audioFilePath": .object(["type": .string("string"), "description": .string("Optional; defaults to newest file in audio/")])
             ]),
-            tool("get_alignment", "Read alignment.json: sentences[] {text,start,end,words[{word,start,end}]}. Scenes bind to sentence boundaries; word times drive inner animation. Read this before building scenes.", [
-                "projectPath": .object(["type": .string("string")])
+            tool("get_alignment", "Voice alignment. Default sentences only (cheap): [i] start-end text. level=words + sentenceIndex=N for one sentence's word times. level=full = raw alignment.json (avoid).", [
+                "projectPath": .object(["type": .string("string")]),
+                "level": .object(["type": .string("string"), "enum": .array([.string("sentences"), .string("words"), .string("full")])]),
+                "sentenceIndex": .object(["type": .string("number"), "description": .string("Required for level=words")])
             ]),
             tool("list_assets", "List assets/ files to USE in the video (logo/images/clips) with staticFile paths; assets/logo.* replaces the sample logo.", [
                 "projectPath": .object(["type": .string("string")])

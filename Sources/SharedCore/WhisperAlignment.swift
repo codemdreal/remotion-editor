@@ -57,6 +57,52 @@ public struct VoiceAlignment: Codable, Equatable, Sendable {
     }
 }
 
+/// Sentences-only view of a VoiceAlignment (v2.2.0 token economy):
+/// written to `alignment-summary.json` and returned by default from the
+/// `get_alignment` MCP tool, so agents do not load every word timing into
+/// context. Word times stay in alignment.json, fetched per sentence.
+public struct AlignmentSummary: Codable, Equatable, Sendable {
+    public struct Sentence: Codable, Equatable, Sendable {
+        public var index: Int
+        public var text: String
+        public var start: Double
+        public var end: Double
+        public var wordCount: Int
+    }
+    public var version: Int
+    public var audioFile: String
+    public var durationSeconds: Double
+    public var sentenceCount: Int
+    public var sentences: [Sentence]
+    public init(alignment: VoiceAlignment) {
+        self.version = alignment.version
+        self.audioFile = alignment.audioFile
+        self.durationSeconds = alignment.durationSeconds
+        self.sentenceCount = alignment.sentences.count
+        self.sentences = alignment.sentences.enumerated().map { i, s in
+            Sentence(index: i, text: s.text, start: s.start, end: s.end, wordCount: s.words.count)
+        }
+    }
+    /// One compact line per sentence: `[i] start-end text`
+    public var compactText: String {
+        sentences.map { "[\($0.index)] \(String(format: "%.2f", $0.start))-\(String(format: "%.2f", $0.end)) \($0.text)" }
+            .joined(separator: "\n")
+    }
+}
+
+public extension VoiceAlignment {
+    var summary: AlignmentSummary { AlignmentSummary(alignment: self) }
+    /// Word timings for ONE sentence, compact: `word@start-end` per line.
+    func compactWordsText(sentenceIndex: Int) -> String? {
+        guard sentences.indices.contains(sentenceIndex) else { return nil }
+        let s = sentences[sentenceIndex]
+        let header = "[\(sentenceIndex)] \(String(format: "%.2f", s.start))-\(String(format: "%.2f", s.end)) \(s.text)"
+        let words = s.words.map { "\($0.word)@\(String(format: "%.2f", $0.start))-\(String(format: "%.2f", $0.end))" }
+            .joined(separator: " ")
+        return header + "\n" + words
+    }
+}
+
 /// One word as heard by Whisper, before script force-alignment.
 public struct WhisperWord: Equatable, Sendable {
     public var text: String

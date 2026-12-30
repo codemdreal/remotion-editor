@@ -23,6 +23,34 @@ public final class ProjectStore {
 
     public init() {}
 
+    /// Token-economy rules written into every generated project AGENTS.md
+    /// (v2.2.0). Agent harnesses resend the whole history per request, so
+    /// request count and context size are the credit cost.
+    public static let tokenEconomySection = """
+    ## Token Economy (MANDATORY — keep credit cost low)
+    Every request resends the whole session history, so fewer, larger steps = far less credit.
+    - **Batch edits**: plan the whole change, then edit many files/scenes in as few steps as possible. Never one tiny edit per request.
+    - **Compact between phases**: after script, after sample analysis, and before render, run `/compact` (or start a fresh session) so old context leaves the history.
+    - **Sample once**: analyse `sample/` ONE time, write a short `style.md` (style, motion, layout, pacing, colours, type), then compact — work from `style.md`, never re-read sample frames.
+    - **Never read big generated files**: do NOT read/grep `codes/node_modules/`, `codes/public/player.js` (minified bundle), `codes/package-lock.json`, `outputs/`, or rendered media. They are in `.gitignore` for this reason.
+    - **Alignment cheaply**: use `get_alignment` (sentences only by default) or `alignment-summary.json`; fetch word timings only for the scene you are animating (`get_alignment` level=words, sentenceIndex=N). Do not read the full `alignment.json` into context.
+    - **Project state cheaply**: `get_project_state` summary is enough; only pass full=true when you truly need every scene prop.
+    - **Edit with diffs**: never rewrite a whole scene file for a small change. Prefer shared components + params in projectData over new code per scene.
+    - **Cap logs**: build/render output — read only the error tail (last ~40 lines), never dump full logs into context.
+    """
+
+    /// .gitignore written into every scaffolded project root (v2.2.0).
+    public static let projectGitignore = """
+    # Generated / huge — never read these into an AI session
+    codes/node_modules/
+    codes/.remotion/
+    codes/public/player.js
+    codes/package-lock.json
+    outputs/
+    *.mp4
+    .DS_Store
+    """
+
     /// Resolves either a project root folder (containing `codes/`) or a direct Remotion code folder.
     public func resolveDirectories(from url: URL) -> (rootURL: URL, codesURL: URL, outputsURL: URL, sampleURL: URL, assetsURL: URL) {
         let fm = FileManager.default
@@ -414,6 +442,7 @@ public final class ProjectStore {
         }
         """
         try mcpConfig.write(to: rootURL.appendingPathComponent(".mcp.json"), atomically: true, encoding: .utf8)
+        try Self.projectGitignore.write(to: rootURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
 
         // Write README.md documenting project settings
         let readme = """
@@ -433,19 +462,7 @@ public final class ProjectStore {
         - **State**: \(project.composition.effectiveFlowState.displayName) — audio is the master clock
         - **Brand**: \(project.composition.brandName) (\(project.composition.websiteUrl))
 
-        ## Folders
-        - `codes/` — Remotion project source, `project.remotion.json`, and assets
-        - `outputs/` — Rendered MP4 exports
-        - `sample/` — Reference/sample video: the STYLE (motion, layout, pacing) comes from here — follow it closely, do not drop it. Never ship its branding/logo.
-        - `assets/` — Files to USE in the video: your logo (`logo.svg`/`logo.png` replaces the sample's logo automatically), images, clips. Both rules together: sample style + your assets. Synced to `codes/public/assets/` on rebuild for `staticFile("assets/...")`
-        - `scripts/` — Voiceover scripts, three versions, editable: `voiceover-script-with-timestamps.txt`, `voiceover-script-clean.txt` (plain), `voiceover-script-expression-elevenlabs.txt` (plain + [expression] tags for ElevenLabs, no timestamps)
-        - `audio/` — Drop the finished voiceover here (`voiceover.mp3` / `.wav`); the app detects it, the app aligns it to the script with Whisper (word + sentence times in `alignment.json`), retimes scenes to sentence boundaries, and only then unlocks rendering
-
-        ## Flow (audio is the master clock)
-        1. Script first (yours, or generated) — edit it freely in the app.
-        2. Make the audio anywhere (paste the ElevenLabs expression script into ElevenLabs, or use the plain script), drop it in `audio/`.
-        3. The app Whisper-aligns voice to script: `alignment.json` holds every sentence (start/end) with word-by-word times inside. Scenes retime to sentence boundaries; SFX cues are placed if enabled.
-        4. Build/preview scenes, then render. Never render before audio sync.
+        Agent workflow, folder rules and token-economy rules live in `AGENTS.md` (single source — not duplicated here).
         """
         try readme.write(to: rootURL.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
 
@@ -525,12 +542,12 @@ public final class ProjectStore {
         2. **Audio**: the user drops the finished voiceover into `\(audioURL.path)` (`voiceover.mp3`/`.wav`). Check with the `check_audio` MCP tool; `wait_for_audio` blocks until it appears and syncs.
         3. **Sync + Align**: the app aligns the voice to the script with Whisper and writes `alignment.json` in the project root (copy in `audio/`). If the script is edited after sync, state returns to waiting-for-audio and re-sync + re-align are required.
 
-        ## Voice Alignment — alignment.json (MANDATORY when building scenes)
-        When the user says "video create করো" (create the video) after audio is synced, FIRST read `\(rootURL.path)/alignment.json` (or the `get_alignment` MCP tool). It contains BOTH levels:
-        - `sentences[]`: every script sentence with exact `start`/`end` seconds. **Scenes are bound to sentences** — a scene starts/ends only on a sentence boundary, never mid-sentence. Group whole sentences per scene; never split a sentence across scenes or let sentences scatter.
-        - `sentences[].words[]`: word-by-word `start`/`end` inside each sentence — use these for inner animation: kinetic text reveals, counters, highlights landing exactly on the spoken word.
-        - The script text in alignment.json is the truth (Whisper timings force-aligned onto it); if audio and script disagree, follow alignment.json.
-        - If alignment.json is missing, call `align_audio` MCP tool; if that fails, fall back to speech pauses and say so.
+        ## Voice Alignment (MANDATORY when building scenes)
+        When the user says "video create করো" (create the video) after audio is synced, FIRST call `get_alignment` (sentences only by default — cheap) or read `alignment-summary.json`. Do NOT read the full word-level `alignment.json` into context.
+        - Sentences carry exact `start`/`end` seconds. **Scenes are bound to sentences** — a scene starts/ends only on a sentence boundary, never mid-sentence. Group whole sentences per scene; never split a sentence across scenes.
+        - Word-by-word times (inner animation: kinetic reveals, counters, highlights on the spoken word): fetch ONLY the sentence you are animating via `get_alignment` level=words, sentenceIndex=N.
+        - The script text is the truth (Whisper timings force-aligned onto it); if audio and script disagree, follow the alignment.
+        - If no alignment exists, call `align_audio` MCP tool; if that fails, fall back to speech pauses and say so.
         4. **SFX**: \(sfxEnabled ? "enabled — Whoosh at one-third volume on scene changes, Tick on counters, Sting on the end card. NEVER Pop/Pop Strong." : "disabled for this project — add no SFX.")
         5. **Render**: only when project state is `audioSynced`/`done`. `render_video` refuses earlier states.
 
@@ -549,6 +566,8 @@ public final class ProjectStore {
            ```bash
            cd "\(codesURL.path)" && npx remotion render \(project.composition.id) "\(outputsURL.path)/\(projectName.lowercased().replacingOccurrences(of: " ", with: "-")).mp4" --codec h264 --browser-executable="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
            ```
+
+        \(Self.tokenEconomySection)
         """
         try agentsMd.write(to: rootURL.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
 
@@ -564,6 +583,9 @@ public final class ProjectStore {
     /// Whisper word+sentence alignment for the synced voiceover.
     public func alignmentURL(rootURL: URL) -> URL {
         rootURL.appendingPathComponent("alignment.json")
+    }
+    public func alignmentSummaryURL(rootURL: URL) -> URL {
+        rootURL.appendingPathComponent("alignment-summary.json")
     }
 
     public func readAlignment(rootURL: URL) -> VoiceAlignment? {
@@ -606,14 +628,20 @@ public final class ProjectStore {
             project.audioTracks = tracks
         }
         project.composition.flowState = .audioSynced
+        // Compact (not pretty-printed): alignment.json is machine-read and
+        // word-level; pretty printing roughly doubles its size/tokens.
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(alignment)
         try data.write(to: alignmentURL(rootURL: resolved.rootURL), options: .atomic)
         try? FileManager.default.createDirectory(
             at: audioDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
         try? data.write(to: audioDirectory(rootURL: resolved.rootURL)
             .appendingPathComponent("alignment.json"), options: .atomic)
+        // Sentences-only summary: what agents read by default.
+        if let summaryData = try? encoder.encode(alignment.summary) {
+            try? summaryData.write(to: alignmentSummaryURL(rootURL: resolved.rootURL), options: .atomic)
+        }
         ensureAlignmentInstruction(rootURL: resolved.rootURL)
         try save(project, to: resolved.codesURL)
         return project
@@ -623,18 +651,27 @@ public final class ProjectStore {
     /// their AGENTS.md once so the code editor knows to read it.
     private func ensureAlignmentInstruction(rootURL: URL) {
         let agentsURL = rootURL.appendingPathComponent("AGENTS.md")
-        guard var text = try? String(contentsOf: agentsURL, encoding: .utf8),
-              !text.contains("alignment.json") else { return }
-        text += """
+        guard var text = try? String(contentsOf: agentsURL, encoding: .utf8) else { return }
+        var changed = false
+        if !text.contains("alignment.json") && !text.contains("get_alignment") {
+            text += """
 
-        ## Voice Alignment — alignment.json (MANDATORY when building scenes)
-        When the user says "video create করো" (create the video) after audio is synced, FIRST read `\(rootURL.path)/alignment.json` (or the `get_alignment` MCP tool). It contains BOTH levels:
-        - `sentences[]`: every script sentence with exact `start`/`end` seconds. **Scenes are bound to sentences** — a scene starts/ends only on a sentence boundary, never mid-sentence. Group whole sentences per scene; never split a sentence across scenes or let sentences scatter.
-        - `sentences[].words[]`: word-by-word `start`/`end` inside each sentence — use these for inner animation: kinetic text reveals, counters, highlights landing exactly on the spoken word.
-        - The script text in alignment.json is the truth (Whisper timings force-aligned onto it); if audio and script disagree, follow alignment.json.
-        - If alignment.json is missing, call `align_audio` MCP tool; if that fails, fall back to speech pauses and say so.
-        """
-        try? text.write(to: agentsURL, atomically: true, encoding: .utf8)
+            ## Voice Alignment (MANDATORY when building scenes)
+            When the user says "video create করো" (create the video) after audio is synced, FIRST call `get_alignment` (sentences only by default) or read `alignment-summary.json`. Scenes are bound to sentences — cuts only on sentence boundaries, group whole sentences per scene. Word times for inner animation: `get_alignment` level=words, sentenceIndex=N, only for the scene being animated. Script text is the truth. If no alignment exists, call `align_audio`; if that fails, fall back to speech pauses and say so.
+            """
+            changed = true
+        }
+        // v2.2.0 migration: existing projects gain token-economy rules once.
+        if !text.contains("Token Economy") {
+            text += "\n\n" + Self.tokenEconomySection + "\n"
+            changed = true
+        }
+        // v2.2.0 migration: scaffold .gitignore for existing projects.
+        let gitignoreURL = rootURL.appendingPathComponent(".gitignore")
+        if !FileManager.default.fileExists(atPath: gitignoreURL.path) {
+            try? Self.projectGitignore.write(to: gitignoreURL, atomically: true, encoding: .utf8)
+        }
+        if changed { try? text.write(to: agentsURL, atomically: true, encoding: .utf8) }
     }
     public func assetsDirectory(rootURL: URL) -> URL { ProjectAssets.assetsDirectory(rootURL: rootURL) }
     public func sampleDirectory(rootURL: URL) -> URL { ProjectAssets.sampleDirectory(rootURL: rootURL) }

@@ -2,6 +2,20 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover Whisper word+sentence alignment tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v2.2.0 — Token economy (cheaper AI sessions)
+
+One 102s video burned 13.4M tokens in 50 requests (mostly cache-read
+history resends). Fixes: generated `AGENTS.md` now carries Token Economy
+rules (batch edits, `/compact` between phases, analyse sample once into
+`style.md`, never read node_modules/player.js/package-lock/outputs,
+diff edits, capped logs); scaffolds get a `.gitignore`; generated README
+no longer duplicates AGENTS.md. `alignment.json` is compact JSON plus a
+sentences-only `alignment-summary.json`; MCP `get_alignment` returns
+sentences by default (`level=words` + `sentenceIndex` for one sentence,
+`level=full` for raw file) and `get_project_state` returns a summary
+(`full=true` for whole JSON). Existing projects gain the rules +
+.gitignore on next alignment. MCP server 1.4.0.
+
 ## v2.1.0 — Whisper word + sentence alignment inside the app
 
 Add Audio now aligns the voice to the script automatically. The Whisper

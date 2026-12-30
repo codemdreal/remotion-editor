@@ -670,4 +670,37 @@ extension SharedCoreTests {
         XCTAssertEqual(words[1].start, 0.45, accuracy: 0.001)
         XCTAssertEqual(words[1].end, 0.90, accuracy: 0.001)
     }
+
+    func testAlignmentSummaryIsSentencesOnlyAndCompact() throws {
+        let alignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 4,
+            sentences: [
+                AlignedSentence(text: "Hello world.", start: 0, end: 2,
+                                words: [AlignedWord(word: "Hello", start: 0, end: 1),
+                                        AlignedWord(word: "world.", start: 1, end: 2)]),
+                AlignedSentence(text: "Again now.", start: 2, end: 4,
+                                words: [AlignedWord(word: "Again", start: 2, end: 3),
+                                        AlignedWord(word: "now.", start: 3, end: 4)]),
+            ])
+        let summary = alignment.summary
+        XCTAssertEqual(summary.sentenceCount, 2)
+        XCTAssertEqual(summary.sentences[0].wordCount, 2)
+        XCTAssertEqual(summary.compactText, "[0] 0.00-2.00 Hello world.\n[1] 2.00-4.00 Again now.")
+        // Summary JSON must not carry word timings.
+        let json = String(data: try JSONEncoder().encode(summary), encoding: .utf8) ?? ""
+        XCTAssertFalse(json.contains("Hello@"))
+        XCTAssertFalse(json.contains("\"words\""))
+        XCTAssertEqual(alignment.compactWordsText(sentenceIndex: 1),
+                       "[1] 2.00-4.00 Again now.\nAgain@2.00-3.00 now.@3.00-4.00")
+        XCTAssertNil(alignment.compactWordsText(sentenceIndex: 9))
+    }
+
+    func testTokenEconomyScaffoldPieces() {
+        XCTAssertTrue(ProjectStore.tokenEconomySection.contains("/compact"))
+        XCTAssertTrue(ProjectStore.tokenEconomySection.contains("style.md"))
+        XCTAssertTrue(ProjectStore.tokenEconomySection.contains("node_modules"))
+        XCTAssertTrue(ProjectStore.projectGitignore.contains("codes/public/player.js"))
+        XCTAssertTrue(ProjectStore.projectGitignore.contains("codes/package-lock.json"))
+        XCTAssertTrue(ProjectStore.projectGitignore.contains("outputs/"))
+    }
 }
