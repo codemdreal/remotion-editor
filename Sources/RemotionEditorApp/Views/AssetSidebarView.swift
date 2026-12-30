@@ -198,14 +198,15 @@ public struct AssetSidebarView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .help("Replace this audio file")
-                                    Button {
+                                    Button(role: .destructive) {
                                         viewModel.removeAudioTrack(id: track.id)
                                     } label: {
-                                        Image(systemName: "trash")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                        Label("Remove", systemImage: "trash")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(.red)
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
                                     .help("Remove this audio (deletes the file from audio/)")
                                 }
                                 .padding(.horizontal, 12)
