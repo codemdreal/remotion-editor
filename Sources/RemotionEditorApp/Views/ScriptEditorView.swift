@@ -189,7 +189,7 @@ public struct WaitingForAudioBanner: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Waiting for voiceover audio — audio is the master clock")
                     .font(.callout.bold())
-                Text("Make audio from the script, then drop it here. Scenes retime to the real voice automatically; rendering unlocks after sync.")
+                Text(viewModel.autoSyncAudio ? "Make audio from the script, then drop it here. Auto-sync is ON: scenes retime to the real voice automatically; rendering unlocks after sync." : "Make audio from the script, then drop it here. Auto-sync is OFF: nothing syncs until you turn it on or press Sync Now.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if let path = viewModel.audioFolderURL?.path {
@@ -208,7 +208,9 @@ public struct WaitingForAudioBanner: View {
                     .buttonStyle(.borderedProminent)
                 Button("Copy Plain Script") { viewModel.copyCleanScript() }
                 Button("Copy Folder Path") { viewModel.copyAudioFolderPath() }
-                Button("Check Now") { viewModel.checkAudioFolderForVoiceover() }
+                Toggle("Auto-sync audio", isOn: $viewModel.autoSyncAudio)
+                    .toggleStyle(.switch)
+                Button("Sync Now") { viewModel.checkAudioFolderForVoiceover(force: true) }
             }
             .fixedSize()
         }

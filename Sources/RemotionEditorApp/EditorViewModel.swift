@@ -55,6 +55,15 @@ public final class EditorViewModel: ObservableObject {
     @Published public private(set) var saveStatus: ProjectSaveStatus = .unsaved
     /// Whisper word+sentence alignment progress (v2.1.0).
     @Published public private(set) var alignmentProgress: WhisperProgress = .idle
+    /// Auto-sync dropped voiceover audio to the script (v2.3.0).
+    /// Default OFF: audio syncs only when the user turns this on
+    /// (or presses Sync Now). Persisted across launches.
+    @Published public var autoSyncAudio: Bool = UserDefaults.standard.bool(forKey: "autoSyncAudio") {
+        didSet {
+            UserDefaults.standard.set(autoSyncAudio, forKey: "autoSyncAudio")
+            if autoSyncAudio { checkAudioFolderForVoiceover() }
+        }
+    }
     private let whisperEngine = WhisperEngine()
     private var alignmentTask: Task<Void, Never>?
 
@@ -383,9 +392,11 @@ public final class EditorViewModel: ObservableObject {
     }
 
     /// Folder watch: when a voiceover lands in audio/ and its size settles,
-    /// sync scenes to it automatically.
-    public func checkAudioFolderForVoiceover() {
-        guard let root = projectRootDirectory,
+    /// sync scenes to it — only if auto-sync is ON, or when forced by the
+    /// user's Sync Now button (v2.3.0; default is OFF).
+    public func checkAudioFolderForVoiceover(force: Bool = false) {
+        guard force || autoSyncAudio,
+              let root = projectRootDirectory,
               flowState == .waitingForAudio || flowState == .scriptReady,
               let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) else { return }
         let size = (try? FileManager.default.attributesOfItem(atPath: voiceover.path)[.size] as? Int) ?? 0
