@@ -31,13 +31,120 @@ public final class ProjectStore {
     Every request resends the whole session history, so fewer, larger steps = far less credit.
     - **Batch edits**: plan the whole change, then edit many files/scenes in as few steps as possible. Never one tiny edit per request.
     - **Compact between phases**: after script, after sample analysis, and before render, run `/compact` (or start a fresh session) so old context leaves the history.
-    - **Sample once**: analyse `sample/` ONE time, write a short `style.md` (style, motion, layout, pacing, colours, type), then compact — work from `style.md`, never re-read sample frames.
+    - **Sample once**: analyse `sample/` ONE time, write the detailed `sample/style-profile.md` (see Sample Style Profile section), then compact — work from the profile, never re-read sample frames. If the profile already exists and the sample file name/size recorded in it still matches, REUSE it, do not re-analyse.
     - **Never read big generated files**: do NOT read/grep `codes/node_modules/`, `codes/public/player.js` (minified bundle), `codes/package-lock.json`, `outputs/`, or rendered media. They are in `.gitignore` for this reason.
     - **Alignment cheaply**: use `get_alignment` (sentences only by default) or `alignment-summary.json`; fetch word timings only for the scene you are animating (`get_alignment` level=words, sentenceIndex=N). Do not read the full `alignment.json` into context.
     - **Project state cheaply**: `get_project_state` summary is enough; only pass full=true when you truly need every scene prop.
     - **Edit with diffs**: never rewrite a whole scene file for a small change. Prefer shared components + params in projectData over new code per scene.
     - **Cap logs**: build/render output — read only the error tail (last ~40 lines), never dump full logs into context.
     """
+
+    /// Marker for the v2.5.1 short-commands section (migration idempotency).
+    public static let shortCommandsMarker = "## Short Commands (v2.5.1"
+
+    /// The three short commands Md Real actually says (v2.5.1). Every rule
+    /// lives here in the generated project AGENTS.md so he never pastes a
+    /// long prompt. Written weak-model-proof: numbered steps, exact paths,
+    /// examples, do/don't, checklists, if-missing rules.
+    public static func shortCommandsSection(durationLabel: String, targetSceneSec: Double,
+                                            captionsEnabled: Bool = true) -> String {
+        let sceneSec = Int(targetSceneSec.rounded())
+        let captionsLine = captionsEnabled
+            ? "Captions are ON for this project (see Captions section): build the running bottom captions from alignment times."
+            : "Captions are OFF for this project (see Captions section): add NO caption/subtitle overlays anywhere."
+        return """
+        ## Short Commands (v2.5.1 — the user gives SHORT commands; all rules live here)
+        The user created this project in Remotion Studio and gave the topic + details at project opening (Script Topic / Angle / Notes + Project Information in this file, and `README.md`). He does NOT supply a script and will NOT paste long prompts. He says only three short commands, in order. Each command = the FULL job below. Do every numbered step. Never ask him to repeat these rules. Never guess a missing input — each command says what to do if something is missing.
+
+        ### Command 1: "generate script"
+        1. Read the topic + details saved in this project: this `AGENTS.md` (Script Topic, Angle / Notes, Project Information, Brand) and `README.md`. If the topic is empty everywhere, STOP and ask the user for the topic — do not invent one.
+        2. If `sample/` contains a reference video, FIRST follow the Sample Style Profile section below (write or reuse `sample/style-profile.md`) so script pacing/text amount matches the sample style.
+        3. Write `scripts/voiceover-script-clean.txt`: pure spoken text only. NO timestamps, NO labels like "Narrator:", NO stage directions, NO expression tags. Example line: `Most teams lose hours every week to manual follow-ups.`
+        4. Write `scripts/voiceover-script-with-timestamps.txt`: the same text split into beats, each beat starting with `[MM:SS - MM:SS]`. Target duration: **\(durationLabel)** — approximate; covering the topic wins over exact seconds.
+        5. Write `scripts/voiceover-script-expression-elevenlabs.txt`: the SAME words as the clean script, plus ElevenLabs tags in square brackets before the sentence/phrase they colour, e.g. `[excited] Most teams lose hours... [pause] Here is the fix.` NO timestamps in this file, ever. One or two tags per beat; do NOT tag every sentence. Do NOT change any spoken word versus the clean script.
+        6. Draft `scripts/visual-script-storyboard.txt` (DRAFT only — the real one comes in Command 2): one `## Scene N — Sentences a-b` entry per approximate scene, whole clean-script sentences only (1-based), each with `- Sentences:`, `- Time: draft`, `- On screen:`, `- Big text:`, `- Animation:`, `- Asset:`, `- Transition:`, `- Voice:` lines. Example: `- On screen: Big counter ticking up from 0 to 12 hours` / `- Big text: 12 HOURS LOST`.
+        7. Count the clean script words. Estimated spoken duration = words / 145 minutes (expression pauses add time). Report exactly like: `Script ready: 412 words, estimated audio about 2m51s (target \(durationLabel)). Take scripts/voiceover-script-expression-elevenlabs.txt to ElevenLabs, then drop the audio into audio/.`
+        8. STOP. Do not build scenes. Do not render. Wait for the audio.
+        DO: keep all four files word-consistent. DON'T: invent facts/numbers about the user's business; if a number is needed and not given, mark it clearly as a placeholder and tell the user. Common mistake: timestamps or tags in the clean script — that breaks alignment later.
+        Checklist before saying done: [ ] topic read from project files [ ] 3 voice scripts + storyboard draft exist in `scripts/` [ ] clean script has no tags/timestamps [ ] expression words = clean words [ ] word count + duration estimate reported.
+
+        ### Between commands (user's step, not yours)
+        The user generates audio in ElevenLabs from the expression script (he may edit expressions or words there) and imports it into the app; Whisper alignment writes `alignment.json` + `alignment-summary.json`. If he edited WORDS in ElevenLabs, the final text must be pasted back (app: Script > Paste final ElevenLabs text; MCP `set_script` version=final) so the clean script matches the audio; tag-only edits change nothing.
+
+        ### Command 2: "generate visual script" (only AFTER audio import + alignment)
+        1. Check alignment exists: `alignment-summary.json` in the project root, or MCP `get_alignment`. If missing, run MCP `align_audio`. If that fails, STOP and tell the user alignment failed — never guess sentence times.
+        2. Read clean script sentences with real start/end seconds from alignment. Read `sample/style-profile.md` if it exists and follow it.
+        3. Rewrite/finalize `scripts/visual-script-storyboard.txt` FROM THE ACTUAL AUDIO. Scene count approximate: real audio seconds / ~\(sceneSec) (example: 180s audio = about 30 scenes; 90s = about 15). Add or merge scenes as visuals need; never force an exact count. Keep good draft visuals; replace weak ones.
+        4. Every entry exactly in this shape:
+           `## Scene 3 — Sentences 5-6`
+           `- Sentences: 5-6` / `- Time: 24.10s-36.40s (12.3s)` / `- On screen: ...` / `- Big text: ...` / `- Animation: ...` / `- Asset: none` (or exact `assets/<file>`) / `- Transition: ...` / `- Voice: "the exact spoken sentences"`
+        5. Rules: cuts only on sentence boundaries; never split a sentence across scenes; every clean-script sentence belongs to exactly one scene, in order, none skipped, none repeated; a scene over ~10s MUST get an added sub-visual so the screen never sits still; on-screen text amount follows the style profile if present.
+        6. \(captionsLine)
+        7. Report: audio duration, scene count chosen, any scene over 10s with its sub-visual. Then STOP and wait for Command 3.
+        DO: use real alignment seconds in every `- Time:` line. DON'T: use draft timestamps from Command 1; don't stretch 15 planned scenes over 3 minutes of audio — add scenes. Common mistake: skipping the last sentences because audio ran long — cover ALL sentences.
+        Checklist before saying done: [ ] alignment read [ ] every sentence covered exactly once [ ] scene count approx audio/\(sceneSec) [ ] real times in every entry [ ] >10s scenes have sub-visuals.
+
+        ### Command 3: "make the video"
+        1. Read the FINAL `scripts/visual-script-storyboard.txt` and alignment sentences (`get_alignment`, sentences only; word times only for the one scene you are animating: `get_alignment` level=words, sentenceIndex=N). If the storyboard is still DRAFT or alignment is missing, STOP: tell the user to run Command 2 first (or run `align_audio` if only alignment is missing). Never build final timing from guesses.
+        2. Read `sample/style-profile.md` if present and follow it exactly (colours, type, layout, motion, pacing, caption style). Use exact files from `assets/` (logo there replaces any sample logo; never ship sample branding, never redraw a logo).
+        3. Build scenes in `codes/src/scenes/` from the storyboard, one scene per entry, timing from alignment sentence boundaries. Layout must adapt to every export format in this file (use `useVideoConfig()`, percentages/flex, safe zones). \(captionsLine)
+        4. Audio is the truth: NEVER cut, shorten, speed up or fade out the voiceover to hit a target. If audio is longer than planned, add scenes/sub-visuals.
+        5. After any `codes/src/` change, re-bundle the preview (MCP `rebuild_preview`) so the app preview matches the render.
+        6. Render only when project state is `audioSynced`/`done` (MCP `render_video`). If render fails, read only the last ~40 log lines, fix the named error, retry once; if it fails again, report the exact error — do not claim success.
+        7. Report the exact output file path(s) in `outputs/` and their durations.
+        DO: verify the output file exists and is not empty before saying done. DON'T: render before alignment; don't read `codes/node_modules/` or `codes/public/player.js`; don't copy scenes from other projects. Common mistakes: hard-coded pixel positions that clip in 9:16; captions outside the safe zone; sample logo left in the video.
+        Checklist before saying done: [ ] storyboard FINAL + alignment used [ ] style profile followed (if present) [ ] captions match the Captions setting [ ] preview re-bundled [ ] render file exists in `outputs/` [ ] output path + duration reported.
+        """
+    }
+
+    /// Marker for the sample style-profile section (migration idempotency).
+    public static let styleProfileMarker = "## Sample Style Profile (v2.5.1"
+
+    /// Detailed, reusable sample style capture (v2.5.1): analyse once,
+    /// save `sample/style-profile.md`, reuse it (token saving).
+    public static let sampleStyleProfileSection = """
+    ## Sample Style Profile (v2.5.1 — analyse the sample ONCE, in detail, then reuse)
+    If `sample/` contains a reference video, its style is the visual law for this project. The learned style MUST be saved as a detailed profile at `sample/style-profile.md` and followed for the script, visual script and scenes.
+    1. FIRST check if `sample/style-profile.md` already exists. Its first lines record the sample file name + size it was made from. If they still match the file in `sample/`, REUSE the profile — do not re-analyse the sample (token saving). Re-analyse only if the sample file changed or the user asks.
+    2. If no profile exists, analyse the sample frame-by-frame (extract frames at least every 1-2 seconds plus every cut; note timestamps) and WRITE `sample/style-profile.md` BEFORE writing scripts/scenes. Required contents, concrete values, no vague words like "modern" or "nice":
+       - Source: sample file name, size, duration, resolution, fps.
+       - Colours: background, primary, accent, text colours as exact hex where determinable (sample pixels; if unsure write the closest hex + "approx").
+       - Typography: font family/look, weights, size scale relative to frame height (e.g. headline ~9% of height), casing, alignment, line spacing.
+       - Layout/grid: margins/safe areas, where text sits, where visuals sit, logo position/size, caption position/style.
+       - Background treatment: flat colour / gradient / image / pattern, any texture or shapes.
+       - Text amount: typical words on screen per scene, big-text style, how much is read vs shown.
+       - Animation/motion: entrance/exit style per element, duration in seconds, easing feel (snappy/smooth/bouncy), camera moves (zoom/pan/none), kinetic text behaviour.
+       - Transitions: type between scenes, duration, when used.
+       - Pacing/cut rhythm: average scene length in seconds, cuts per 10s, where pauses/emphasis land.
+       - Captions: present or not, position, size, background pill or plain, word-highlight style.
+       - Logo/end card: how logo appears, end-card layout and duration.
+       - Reference moments: list of sample timestamps (e.g. `0:07`) showing each key style element.
+       - DO / DON'T list: at least 5 concrete do's and 5 don'ts from what the sample actually does.
+    3. Follow the profile in every later step. If profile and branding conflict, `assets/` branding wins: NEVER ship the sample's own logo/name/CTA; replace with the user's `assets/` logo and brand data.
+    4. If `sample/` is empty, skip this section — do not invent a sample style. If the sample cannot be read/decoded, STOP and tell the user; do not guess the style.
+    """
+
+    /// Marker for the captions section (migration idempotency).
+    public static let captionsMarker = "## Captions (v2.5.1"
+
+    /// Running captions on/off (v2.5.1). Legacy projects default ON.
+    public static func captionsSection(enabled: Bool) -> String {
+        if enabled {
+            return """
+            ## Captions (v2.5.1): ON for this project
+            Running captions/subtitles at the bottom of the video ARE required.
+            1. Caption text and timing come ONLY from alignment (`get_alignment` sentence/word times + clean script words). NEVER invent caption timing or words; if alignment is missing, run `align_audio` first, and if that fails STOP and tell the user.
+            2. Show the currently spoken words at the bottom, inside the safe zone for every export format (9:16: above the bottom 22%; 16:9: clear of the bottom 8%; 1:1 and 4:5: clear of the bottom 10%). Never cover the main visual or the logo.
+            3. Style follows `sample/style-profile.md` if present (position, size, pill/background, word highlight). If no profile, use clean readable text: bold, high contrast, subtle dark pill behind the words, max 2 lines, about 5-7 words per line.
+            4. Highlight or reveal words in time with the voice using word times for the scene being built; at minimum, swap the caption line exactly on sentence start/end.
+            Checklist: [ ] captions visible in every scene with speech [ ] timing matches alignment [ ] inside safe zone in the narrowest format.
+            """
+        }
+        return """
+        ## Captions (v2.5.1): OFF for this project
+        Running captions/subtitles are OFF. Do NOT add any caption/subtitle overlay, karaoke text, or bottom text bar anywhere in the video, even if the sample has captions. Big scene text from the storyboard is still allowed — only the running spoken-word captions are off. If the user later turns captions on in the app, this section will say ON; until then, no captions.
+        """
+    }
 
     /// .gitignore written into every scaffolded project root (v2.2.0).
     public static let projectGitignore = """
@@ -279,7 +386,8 @@ public final class ProjectStore {
         exportFormats: [ExportFormat] = [],
         brandEndCardEnabled: Bool = true,
         exportQuality: ExportQuality = .p1080,
-        targetSceneSeconds: Double = SceneCountSuggestion.defaultTargetSceneSec
+        targetSceneSeconds: Double = SceneCountSuggestion.defaultTargetSceneSec,
+        captionsEnabled: Bool = true
     ) throws -> RemotionProject {
         let resolvedSourceForValidation = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
         if let topicError = CompositionSettings.topicValidationError(source: resolvedSourceForValidation, topic: scriptTopic) {
@@ -381,6 +489,7 @@ public final class ProjectStore {
         project.composition.brandEndCardEnabled = brandEndCardEnabled
         project.composition.exportQuality = exportQuality
         project.composition.targetSceneSeconds = targetSceneSeconds
+        project.composition.captionsEnabled = captionsEnabled
         // Script stage only: no video timing is final until real audio arrives.
         let hasScript = resolvedScriptSource == .aiGenerated
             || !userScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -469,13 +578,14 @@ public final class ProjectStore {
         \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Topic**: \(scriptTopic.trimmingCharacters(in: .whitespacesAndNewlines))\n")\(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "- **Angle / Notes**: \(scriptNotes.trimmingCharacters(in: .whitespacesAndNewlines))\n")
         - **SFX**: \(sfxEnabled ? "On (Whoosh one-third volume, Tick, Sting — never Pop)" : "Off")
         - **Export Formats**: \(project.composition.effectiveExportFormats.map { "\($0.rawValue) (\($0.width(quality: project.composition.effectiveExportQuality))x\($0.height(quality: project.composition.effectiveExportQuality)))" }.joined(separator: ", ")) at \(project.composition.effectiveExportQuality.displayName) — one project, multi-format export, outputs named `<name>-16x9.mp4` (non-1080p adds a quality suffix, e.g. `<name>-16x9-4k.mp4`).
+        - **Captions**: \(captionsEnabled ? "On — running bottom captions from alignment times" : "Off — no caption overlays")
         - **Brand End Card**: \(brandEndCardEnabled ? "On — brand/logo/CTA end card at the end" : "Off — NO brand end card, no logo/CTA outro")
         - **Start Mode**: \(fromSample ? "From my sample video (no template) — AI analyses `sample/` and builds scenes from scratch in that style" : "Template: \(sourceTemplate.lastPathComponent)")
         - **State**: \(project.composition.effectiveFlowState.displayName) — audio is the master clock
         - **Scripts**: `scripts/` holds FOUR files — timestamped, plain (clean), ElevenLabs expression, and `visual-script-storyboard.txt` (draft before audio; bound to real sentence times after sync). Audio is the truth: never cut/shorten it; scene count is approximate, derived from the real audio (~\(Int(project.composition.effectiveTargetSceneSeconds.rounded()))s/scene).
         - **Brand**: \(project.composition.brandName) (\(project.composition.websiteUrl))
 
-        Agent workflow, folder rules and token-economy rules live in `AGENTS.md` (single source — not duplicated here).
+        Short commands (full rules in `AGENTS.md`): **generate script** -> import ElevenLabs audio -> **generate visual script** -> **make the video**. Agent workflow, folder rules and token-economy rules live in `AGENTS.md` (single source — not duplicated here).
         """
         try readme.write(to: rootURL.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
 
@@ -483,7 +593,7 @@ public final class ProjectStore {
         let sampleModeSection = fromSample ? """
         ## NO TEMPLATE — Build From the Sample Video (MANDATORY, DO THIS FIRST)
         This project was created in **fromSample** mode: there is deliberately NO template and no pre-made scenes. Do NOT fall back to any built-in template scenes.
-        1. **FIRST analyse the sample video in `sample/`** (`\(sampleURL.path)`, `list_sample` MCP tool): extract/watch frames and note its style, motion, layout, pacing, typography, colours, transitions and scene structure.
+        1. **FIRST capture the sample style in detail**: follow the Sample Style Profile section above — analyse `sample/` (`\(sampleURL.path)`, `list_sample` MCP tool) frame-by-frame and write `sample/style-profile.md` (exact colours, type scale, layout, motion/timing, transitions, pacing, captions, logo/end-card, do/don't, reference timestamps), or reuse the existing profile if the sample is unchanged.
         2. Then **build the scenes and code from scratch** in `codes/src/scenes/` in that analysed style, matched to the script beats and the flexible duration below.
         3. If `sample/` is still empty, ask the user to drop their sample video there before building scenes — do not invent a style from a template.
         4. Assets still come from `assets/` (below): your logo/branding replaces the sample's. Script -> audio -> sync order and the render gate are unchanged.
@@ -495,6 +605,12 @@ public final class ProjectStore {
         ## Required Skills
         Before writing or modifying any video code in this workspace, you MUST read and follow:
         - Remotion best practices: follow the official Remotion documentation for compositions, sequences, and rendering.
+
+        \(Self.shortCommandsSection(durationLabel: effectiveDuration.displayLabel, targetSceneSec: project.composition.effectiveTargetSceneSeconds, captionsEnabled: captionsEnabled))
+
+        \(Self.sampleStyleProfileSection)
+
+        \(Self.captionsSection(enabled: captionsEnabled))
 
         \(sampleModeSection)## Sample vs Assets (MANDATORY — BOTH rules together, read before building any scene)
         These two rules apply AT THE SAME TIME — never one instead of the other:
@@ -526,7 +642,7 @@ public final class ProjectStore {
           1. Write **`\(timedScriptPath.path)`** WITH `[MM:SS - MM:SS]` timestamps as a planning guide for the duration **\(effectiveDuration.displayLabel)** and scene cuts. \(effectiveDuration.agentInstruction)
           2. Write **`\(cleanScriptPath.path)`** WITHOUT timestamps, labels, or stage directions (pure spoken text ready for external TTS/voiceover generation).
           3. Write **`\(expressionScriptPath.path)`** — the ElevenLabs version: the SAME plain spoken text with expression audio tags in square brackets before the sentence/phrase they colour, e.g. `[excited]`, `[curious]`, `[serious]`, `[sighs]`, `[whispers]`, `[laughs]`, `[confident]`, `[enthusiastic]`, `[warm]`, `[pause]`. NO timestamps in this file, ever. One or two tags per beat, matched to the emotion of that line; do not tag every sentence.
-          4. Write **`\(visualScriptPath.path)`** — the VISUAL SCRIPT / storyboard, with the other three scripts, BEFORE audio. One `## Scene N — Sentences a-b` entry per approximate scene (1-based clean-script sentence numbers, whole sentences only): `- Sentences:`, `- Time: draft (bound to real audio after sync)`, `- On screen:` what the viewer sees, `- Big text:` large on-screen words (or none), `- Animation:` motion/reveal/camera, `- Asset:` none or the exact `assets/<file>` to use, `- Transition:`, `- Voice:` the quoted sentences. Scene count is APPROXIMATE (estimated duration / ~\(Int(project.composition.effectiveTargetSceneSeconds.rounded()))s per scene) — add or merge scenes as the visuals need, never force an exact count. This is a DRAFT: after audio sync + alignment the app rewrites the header to FINAL and binds every entry to real sentence times in place, preserving your visual descriptions.
+          4. Draft **`\(visualScriptPath.path)`** — the VISUAL SCRIPT / storyboard DRAFT, with the other three scripts, BEFORE audio. The real visual script is generated/finalized only after audio import + alignment, when the user says "generate visual script" (see Short Commands above). One `## Scene N — Sentences a-b` entry per approximate scene (1-based clean-script sentence numbers, whole sentences only): `- Sentences:`, `- Time: draft (bound to real audio after sync)`, `- On screen:` what the viewer sees, `- Big text:` large on-screen words (or none), `- Animation:` motion/reveal/camera, `- Asset:` none or the exact `assets/<file>` to use, `- Transition:`, `- Voice:` the quoted sentences. Scene count is APPROXIMATE (estimated duration / ~\(Int(project.composition.effectiveTargetSceneSeconds.rounded()))s per scene) — add or merge scenes as the visuals need, never force an exact count. This is a DRAFT: after audio sync + alignment the app binds entries to real sentence times in place (preserving your visual descriptions), and on "generate visual script" you rewrite/finalize it from the actual audio before building scenes.
 
         ## Project Information
         - **Project Name**: \(projectName)
@@ -557,7 +673,7 @@ public final class ProjectStore {
         3. **Sync + Align**: the app aligns the voice to the script with Whisper and writes `alignment.json` in the project root (copy in `audio/`). If the script is edited after sync, state returns to waiting-for-audio and re-sync + re-align are required.
 
         ## Voice Alignment (MANDATORY when building scenes)
-        When the user says "video create করো" (create the video) after audio is synced, FIRST call `get_alignment` (sentences only by default — cheap) or read `alignment-summary.json`. Do NOT read the full word-level `alignment.json` into context.
+        When the user says "make the video" (or "video create করো") after audio is synced and the visual script is finalized, FIRST call `get_alignment` (sentences only by default — cheap) or read `alignment-summary.json`. Do NOT read the full word-level `alignment.json` into context.
         - Sentences carry exact `start`/`end` seconds. **Scenes are bound to sentences** — a scene starts/ends only on a sentence boundary, never mid-sentence. Group whole sentences per scene; never split a sentence across scenes.
         - Word-by-word times (inner animation: kinetic reveals, counters, highlights on the spoken word): fetch ONLY the sentence you are animating via `get_alignment` level=words, sentenceIndex=N.
         - The script text is the truth (Whisper timings force-aligned onto it); if audio and script disagree, follow the alignment.
@@ -705,6 +821,23 @@ public final class ProjectStore {
             ## Visual Script / Storyboard + Audio Is the Truth (v2.5.0)
             `scripts/` holds FOUR files: timestamped, plain (clean), ElevenLabs expression, and `visual-script-storyboard.txt`. Write/update the storyboard WITH the other three scripts, before audio: one `## Scene N — Sentences a-b` entry per approximate scene (1-based clean-script sentences, whole sentences only) with On screen / Big text / Animation / Asset / Transition / Voice lines. Scene count is APPROXIMATE, derived from the real audio after sync (~6s/scene unless the project sets otherwise) — never force an exact count, and NEVER cut or shorten the voiceover to hit a duration target (90s asked, ~3 minutes delivered is normal for expression audio). After alignment the app binds each storyboard entry to real sentence times (FINAL); build scenes from that + `get_alignment`, cuts only on sentence boundaries, and give any scene over ~10s an added sub-visual so the screen never sits still.
             """
+            changed = true
+        }
+        // v2.5.1 migration: the three short commands + embedded rules.
+        if !text.contains(Self.shortCommandsMarker) {
+            text += "\n\n" + Self.shortCommandsSection(
+                durationLabel: "approximately 90 seconds, plus or minus 30 seconds, unless this project says otherwise",
+                targetSceneSec: 6) + "\n"
+            changed = true
+        }
+        // v2.5.1 migration: detailed sample style profile rules.
+        if !text.contains(Self.styleProfileMarker) {
+            text += "\n\n" + Self.sampleStyleProfileSection + "\n"
+            changed = true
+        }
+        // v2.5.1 migration: captions setting (legacy projects default ON).
+        if !text.contains(Self.captionsMarker) {
+            text += "\n\n" + Self.captionsSection(enabled: true) + "\n"
             changed = true
         }
         // v2.2.0 migration: scaffold .gitignore for existing projects.

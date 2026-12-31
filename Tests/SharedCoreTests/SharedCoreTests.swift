@@ -984,6 +984,125 @@ extension SharedCoreTests {
         XCTAssertEqual(store.readScripts(rootURL: projRoot).visual, bound)
     }
 
+    func testShortCommandsInGeneratedAgentsMd() throws {
+        // v2.5.1: topic/details at creation, then only three short commands.
+        let section = ProjectStore.shortCommandsSection(
+            durationLabel: "90s ±30s", targetSceneSec: 6)
+        XCTAssertTrue(section.contains(ProjectStore.shortCommandsMarker))
+        XCTAssertTrue(section.contains("\"generate script\""))
+        XCTAssertTrue(section.contains("\"generate visual script\""))
+        XCTAssertTrue(section.contains("\"make the video\""))
+        XCTAssertTrue(section.contains("does NOT supply a script"))
+        XCTAssertTrue(section.contains("only AFTER audio is imported and aligned"))
+        XCTAssertTrue(section.contains("~6s per scene"))
+        XCTAssertTrue(section.contains("NEVER cut or shorten"))
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shortcmd-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tpl = root.appendingPathComponent("tpl")
+        try FileManager.default.createDirectory(
+            at: tpl.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try "{}".write(to: tpl.appendingPathComponent("package.json"),
+                       atomically: true, encoding: .utf8)
+        let projRoot = root.appendingPathComponent("proj")
+        let store = ProjectStore()
+        _ = try store.createStructuredProject(
+            templateURL: tpl, blankTemplateURL: tpl, rootURL: projRoot,
+            projectName: "ShortCmdDemo", width: 720, height: 1280, fps: 60,
+            brandName: "B", websiteUrl: "x.com", ctaText: "Go", ratioLabel: "9:16",
+            scriptTopic: "Why workflows break", templateMode: .fromSample)
+        let agents = try String(contentsOf: projRoot.appendingPathComponent("AGENTS.md"),
+                                encoding: .utf8)
+        XCTAssertTrue(agents.contains(ProjectStore.shortCommandsMarker))
+        XCTAssertTrue(agents.contains("\"generate script\""))
+        XCTAssertTrue(agents.contains("\"generate visual script\""))
+        XCTAssertTrue(agents.contains("\"make the video\""))
+        XCTAssertTrue(agents.contains("Why workflows break"))
+        let readme = try String(contentsOf: projRoot.appendingPathComponent("README.md"),
+                                encoding: .utf8)
+        XCTAssertTrue(readme.contains("generate visual script"))
+    }
+
+    func testShortCommandsMigrationIdempotent() throws {
+        // Existing (pre-v2.5.1) project: AGENTS.md without the section gains
+        // it once on alignment, and never twice.
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shortmig-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tpl = root.appendingPathComponent("tpl")
+        try FileManager.default.createDirectory(
+            at: tpl.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try "{}".write(to: tpl.appendingPathComponent("package.json"),
+                       atomically: true, encoding: .utf8)
+        let projRoot = root.appendingPathComponent("proj")
+        let store = ProjectStore()
+        _ = try store.createStructuredProject(
+            templateURL: tpl, blankTemplateURL: tpl, rootURL: projRoot,
+            projectName: "MigDemo", width: 720, height: 1280, fps: 60,
+            brandName: "B", websiteUrl: "x.com", ctaText: "Go", ratioLabel: "9:16",
+            userScript: "Alpha opens. Beta closes.", templateMode: .fromSample)
+        // Simulate a pre-v2.5.1 project file.
+        let agentsURL = projRoot.appendingPathComponent("AGENTS.md")
+        try "# AGENTS.md — MigDemo\n\nOld instructions, alignment.json mentioned.\n"
+            .write(to: agentsURL, atomically: true, encoding: .utf8)
+        let alignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 12,
+            sentences: [
+                AlignedSentence(text: "Alpha opens.", start: 0, end: 6, words: []),
+                AlignedSentence(text: "Beta closes.", start: 6, end: 12, words: []),
+            ])
+        _ = try store.applyAlignment(alignment, rootURL: projRoot)
+        var agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.shortCommandsMarker).count - 1, 1)
+        XCTAssertTrue(agents.contains("\"generate visual script\""))
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.styleProfileMarker).count - 1, 1)
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.captionsMarker).count - 1, 1)
+        XCTAssertTrue(agents.contains("Captions (v2.5.1): ON")) // legacy default
+        // Second alignment must not duplicate the sections.
+        _ = try store.applyAlignment(alignment, rootURL: projRoot)
+        agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.shortCommandsMarker).count - 1, 1)
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.styleProfileMarker).count - 1, 1)
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.captionsMarker).count - 1, 1)
+    }
+
+    func testWeakModelProofAndStyleProfileAndCaptionsInstructions() {
+        let section = ProjectStore.shortCommandsSection(
+            durationLabel: "90s ±30s", targetSceneSec: 6, captionsEnabled: false)
+        // Weak-model-proof: steps, exact paths, examples, checklists, if-missing.
+        XCTAssertTrue(section.contains("scripts/voiceover-script-clean.txt"))
+        XCTAssertTrue(section.contains("Checklist before saying done"))
+        XCTAssertTrue(section.contains("Common mistake"))
+        XCTAssertTrue(section.contains("never guess"))
+        XCTAssertTrue(section.contains("Captions are OFF"))
+        let profile = ProjectStore.sampleStyleProfileSection
+        XCTAssertTrue(profile.contains(ProjectStore.styleProfileMarker))
+        XCTAssertTrue(profile.contains("sample/style-profile.md"))
+        XCTAssertTrue(profile.contains("frame-by-frame"))
+        XCTAssertTrue(profile.contains("exact hex"))
+        XCTAssertTrue(profile.contains("REUSE the profile"))
+        XCTAssertTrue(profile.contains("NEVER ship the sample's own logo"))
+        let on = ProjectStore.captionsSection(enabled: true)
+        XCTAssertTrue(on.contains("Captions (v2.5.1): ON"))
+        XCTAssertTrue(on.contains("ONLY from alignment"))
+        XCTAssertTrue(on.contains("safe zone"))
+        let off = ProjectStore.captionsSection(enabled: false)
+        XCTAssertTrue(off.contains("Captions (v2.5.1): OFF"))
+        XCTAssertTrue(off.contains("Do NOT add any caption"))
+    }
+
+    func testCaptionsLegacyDefaultOnAndRoundTrip() throws {
+        let legacy = try JSONDecoder().decode(
+            CompositionSettings.self, from: Data("{\"id\":\"MainVideo\"}".utf8))
+        XCTAssertTrue(legacy.effectiveCaptionsEnabled)
+        var comp = CompositionSettings()
+        comp.captionsEnabled = false
+        let back = try JSONDecoder().decode(
+            CompositionSettings.self, from: JSONEncoder().encode(comp))
+        XCTAssertFalse(back.effectiveCaptionsEnabled)
+    }
+
     func testFinalScriptStripsTagsAndDetectsWordChanges() {
         let final = "[excited] Hello brave world. [pause] This stays simple.\n\n[warm] Final line here."
         XCTAssertEqual(FinalScript.cleanText(fromFinalExpression: final),

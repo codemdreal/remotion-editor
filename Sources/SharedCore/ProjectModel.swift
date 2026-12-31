@@ -834,6 +834,9 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     /// Target seconds per scene for the audio-derived scene-count
     /// suggestion (v2.5.0; nil = ~6s default). Approximate, never forced.
     public var targetSceneSeconds: Double?
+    /// Running captions/subtitles at the bottom (v2.5.1; nil = ON, the
+    /// default — most viewers watch muted). Off = no caption overlays.
+    public var captionsEnabled: Bool?
 
     public init(
         id: String = "MainVideo",
@@ -862,7 +865,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         exportFormats: [ExportFormat]? = nil,
         brandEndCardEnabled: Bool? = nil,
         exportQuality: ExportQuality? = nil,
-        targetSceneSeconds: Double? = nil
+        targetSceneSeconds: Double? = nil,
+        captionsEnabled: Bool? = nil
     ) {
         self.id = id
         self.width = width
@@ -891,6 +895,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.brandEndCardEnabled = brandEndCardEnabled
         self.exportQuality = exportQuality
         self.targetSceneSeconds = targetSceneSeconds
+        self.captionsEnabled = captionsEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -922,6 +927,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.brandEndCardEnabled = try? c.decodeIfPresent(Bool.self, forKey: .brandEndCardEnabled)
         self.exportQuality = try? c.decodeIfPresent(ExportQuality.self, forKey: .exportQuality)
         self.targetSceneSeconds = try? c.decodeIfPresent(Double.self, forKey: .targetSceneSeconds)
+        self.captionsEnabled = try? c.decodeIfPresent(Bool.self, forKey: .captionsEnabled)
     }
 
     /// Effective workflow state; legacy projects with audio count as synced.
@@ -946,6 +952,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var effectiveTargetSceneSeconds: Double {
         min(max(targetSceneSeconds ?? SceneCountSuggestion.defaultTargetSceneSec, 2), 20)
     }
+    /// Running captions; legacy projects (nil) default ON.
+    public var effectiveCaptionsEnabled: Bool { captionsEnabled ?? true }
     public var effectiveTemplateMode: TemplateMode { templateMode ?? .template }
     /// Legacy projects (fixed seconds only) become target ±30.
     public var effectiveDuration: DurationSpec {

@@ -2,6 +2,53 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover Whisper word+sentence alignment tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v2.5.1 — Three short commands, all rules inside the project
+
+Md Real's exact workflow (2026-12-31): he creates the project in the app
+and gives the topic + details at project opening — he does not supply a
+script and does not paste long prompts. Then he says only three short
+commands, and the generated project `AGENTS.md` now defines each one with
+the full rules embedded:
+
+1. **"generate script"** — the agent reads the saved topic/details and
+   writes the timestamped, clean and ElevenLabs expression scripts (plus
+   a storyboard DRAFT), approximate duration (90s ±30 unless the project
+   says otherwise), approximate scene count, and reports the word count
+   + estimated spoken duration. Then it stops and waits for audio.
+2. He generates audio in ElevenLabs (editing expressions/words there if
+   he wants), imports it, Whisper aligns timing; the final-script paste
+   step from v2.5.0 keeps the clean script matching what was spoken.
+3. **"generate visual script"** — only after audio + alignment: the real
+   storyboard is written/finalized from the actual audio (real sentence
+   times, scene count approximate from real duration at ~6s/scene,
+   keeping good draft visuals).
+4. **"make the video"** — build scenes from the FINAL visual script +
+   alignment and render. Audio is the truth: never cut or shortened.
+
+The instructions are written weak-model-proof (numbered steps, exact
+paths, examples, do/don't lists, verification checklists, "if X is
+missing, do Y — never guess") so cheap/weak coding models still produce
+the full result. Sample style capture is detailed and reusable: the
+agent analyses `sample/` frame-by-frame once and saves
+`sample/style-profile.md` (exact hex colours, type scale, layout/grid,
+background, text amount, motion/timing/easing, transitions, pacing,
+captions, logo/end-card, do/don't, reference timestamps), follows it
+for script/visual/scenes, and reuses it instead of re-analysing unless
+the sample changed; sample branding is never shipped. New **Captions**
+on/off project setting (New Project sheet + Inspector toggle, MCP
+`captionsEnabled`; legacy projects default ON): generated `AGENTS.md`
+states ON/OFF clearly — ON means running bottom captions timed only
+from alignment, styled per style profile, inside safe zones; OFF means
+no caption overlays at all.
+
+Existing projects gain the sections once via the
+`ensureAlignmentInstruction` migration (idempotent, marker-checked;
+legacy captions default ON).
+MCP server 1.7.0 (create_project result carries the short commands;
+`captionsEnabled` on create/update + state; `list_sample` reports
+style-profile status).
+No behaviour change to sync, alignment, 4K/export or rendering.
+
 ## v2.5.0 — Audio is the truth: visual storyboard + scene count from audio
 
 The expression voiceover is never cut or shortened to hit a target —

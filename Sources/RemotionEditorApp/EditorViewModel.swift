@@ -667,7 +667,8 @@ public final class EditorViewModel: ObservableObject {
         duration: DurationSpec? = nil,
         exportFormats: [ExportFormat] = [],
         brandEndCardEnabled: Bool = true,
-        exportQuality: ExportQuality = .p1080
+        exportQuality: ExportQuality = .p1080,
+        captionsEnabled: Bool = true
     ) throws {
         let created = try store.createStructuredProject(
             templateURL: Self.defaultTemplateURL,
@@ -696,7 +697,8 @@ public final class EditorViewModel: ObservableObject {
             duration: duration,
             exportFormats: exportFormats,
             brandEndCardEnabled: brandEndCardEnabled,
-            exportQuality: exportQuality
+            exportQuality: exportQuality,
+            captionsEnabled: captionsEnabled
         )
         self.projectRootDirectory = rootURL
         self.projectDirectory = rootURL.appendingPathComponent("codes")

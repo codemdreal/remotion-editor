@@ -262,6 +262,19 @@ public struct InspectorView: View {
                  : "No brand end card — ends on the last content scene.")
                 .font(.caption).foregroundStyle(.secondary)
 
+            Toggle("Captions (running subtitles at the bottom)", isOn: Binding(
+                get: { viewModel.project.composition.effectiveCaptionsEnabled },
+                set: {
+                    viewModel.project.composition.captionsEnabled = $0
+                    viewModel.persistAndNotify(action: "Captions")
+                }
+            ))
+            .font(.caption)
+            Text(viewModel.project.composition.effectiveCaptionsEnabled
+                 ? "Captions run at the bottom, timed from the voice alignment."
+                 : "No caption overlays in this video.")
+                .font(.caption).foregroundStyle(.secondary)
+
             Divider()
             Text("EXPORT FORMATS")
                 .font(.caption2.bold())

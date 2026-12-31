@@ -31,6 +31,7 @@ public struct NewProjectSheet: View {
     @State private var exportFormats: Set<ExportFormat> = [.vertical9x16]
     @State private var exportQuality: ExportQuality = .p720
     @State private var brandEndCardEnabled: Bool = true
+    @State private var captionsEnabled: Bool = true
     @State private var brandName: String = "My Brand"
     @State private var websiteUrl: String = "www.example.com"
     @State private var ctaText: String = "Get Started"
@@ -333,6 +334,11 @@ public struct NewProjectSheet: View {
                          ? "Video finishes with the brand end card."
                          : "No brand end card — video ends on the last content scene. You can change this later in the project.")
                         .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Captions (running subtitles at the bottom)", isOn: $captionsEnabled)
+                    Text(captionsEnabled
+                         ? "Spoken words run as captions at the bottom, timed from the voice alignment."
+                         : "No caption overlays. You can change this later in the project.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
 
                 Section("Auto-Created Structure") {
@@ -543,7 +549,8 @@ public struct NewProjectSheet: View {
                 duration: durationSpec,
                 exportFormats: Array(exportFormats),
                 brandEndCardEnabled: brandEndCardEnabled,
-                exportQuality: exportQuality
+                exportQuality: exportQuality,
+                captionsEnabled: captionsEnabled
             )
             if openInAntigravityAfterCreate {
                 viewModel.openInAntigravityIDE()

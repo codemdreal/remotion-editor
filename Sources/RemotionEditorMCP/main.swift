@@ -48,7 +48,7 @@ final class MCPHandler {
                 "capabilities": .object(["tools": .object([:])]),
                 "serverInfo": .object([
                     "name": .string("remotion-editor-mcp"),
-                    "version": .string("1.6.0")
+                    "version": .string("1.7.0")
                 ])
             ])
             return RPCResponse(id: req.id, result: res, error: nil)
@@ -166,6 +166,7 @@ final class MCPHandler {
                     }
                 }
                 let brandEndCardEnabled = args["brandEndCardEnabled"]?.boolValue ?? true
+                let captionsEnabled = args["captionsEnabled"]?.boolValue ?? true
                 let exportQuality: ExportQuality
                 if let rawQuality = args["exportQuality"]?.stringValue {
                     guard let parsed = ExportQuality.parse(rawQuality) else {
@@ -224,13 +225,14 @@ final class MCPHandler {
                     duration: durationSpec,
                     exportFormats: exportFormats,
                     brandEndCardEnabled: brandEndCardEnabled,
+                    captionsEnabled: captionsEnabled,
                     exportQuality: exportQuality,
                     targetSceneSeconds: targetSceneSeconds
                 )
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")) at \(proj.composition.effectiveExportQuality.displayName) (responsive layout, per-format safe zones in AGENTS.md). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "OFF — no brand/logo/CTA outro"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Scripts: FOUR files in scripts/ (timestamped, plain, ElevenLabs expression, visual-script-storyboard.txt DRAFT) — write/fill the storyboard WITH the other scripts before audio (get_script/set_script version=visual). Audio is the truth: never cut/shorten it; scene count is approximate, derived from real audio (~\(Int(targetSceneSeconds.rounded()))s/scene). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")) at \(proj.composition.effectiveExportQuality.displayName) (responsive layout, per-format safe zones in AGENTS.md). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "OFF — no brand/logo/CTA outro"). Captions: \(proj.composition.effectiveCaptionsEnabled ? "ON (running bottom captions from alignment times)" : "OFF (no caption overlays)"). Sample style: if sample/ has a video, write/reuse detailed sample/style-profile.md first (see AGENTS.md). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Short commands (full rules in project AGENTS.md): user says 'generate script' (read saved topic/details, write timestamped/plain/ElevenLabs-expression scripts + storyboard DRAFT, report word count + duration estimate, then wait for audio), imports ElevenLabs audio, says 'generate visual script' (finalize storyboard from alignment + real audio duration, approximate scenes), then 'make the video' (build scenes from FINAL storyboard + alignment and render; audio is the truth, never cut/shorten). Audio is the truth: never cut/shorten it; scene count is approximate, derived from real audio (~\(Int(targetSceneSeconds.rounded()))s/scene). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -259,7 +261,7 @@ final class MCPHandler {
                 let suggestedScenes = voiceoverSec > 0
                     ? SceneCountSuggestion.suggestedCount(audioDurationSec: voiceoverSec, targetSceneSec: proj.composition.effectiveTargetSceneSeconds)
                     : 0
-                var stateText = "duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] exportQuality=\(proj.composition.effectiveExportQuality.rawValue) targetSceneSec=\(proj.composition.effectiveTargetSceneSeconds) scriptWords=\(estimate.wordCount) scriptEstimateSec=\(Int(estimate.estimatedSeconds.rounded())) audioSec=\(String(format: "%.1f", voiceoverSec)) suggestedScenes=\(suggestedScenes) brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none") scenes=\(proj.scenes.count) totalFrames=\(proj.totalDurationFrames)\n" + sceneLines
+                var stateText = "duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] exportQuality=\(proj.composition.effectiveExportQuality.rawValue) targetSceneSec=\(proj.composition.effectiveTargetSceneSeconds) scriptWords=\(estimate.wordCount) scriptEstimateSec=\(Int(estimate.estimatedSeconds.rounded())) audioSec=\(String(format: "%.1f", voiceoverSec)) suggestedScenes=\(suggestedScenes) brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) captionsEnabled=\(proj.composition.effectiveCaptionsEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none") scenes=\(proj.scenes.count) totalFrames=\(proj.totalDurationFrames)\n" + sceneLines
                 if args["full"]?.boolValue == true,
                    let data = try? JSONEncoder().encode(proj),
                    let jsonStr = String(data: data, encoding: .utf8) {
@@ -278,6 +280,7 @@ final class MCPHandler {
                 if let v = args["headlineTag"]?.stringValue { proj.composition.headlineTag = v }
                 if let v = args["logoPath"]?.stringValue { proj.composition.logoPath = v.isEmpty ? nil : v }
                 if let v = args["brandEndCardEnabled"]?.boolValue { proj.composition.brandEndCardEnabled = v }
+                if let v = args["captionsEnabled"]?.boolValue { proj.composition.captionsEnabled = v }
                 if let rawQuality = args["exportQuality"]?.stringValue {
                     guard let parsed = ExportQuality.parse(rawQuality) else {
                         return textResult("Invalid exportQuality '\(rawQuality)'. Use 720p, 1080p or 4k.", isError: true)
@@ -613,7 +616,10 @@ final class MCPHandler {
                 }
                 let lines = files.map { "- \($0.name) (\($0.kind.rawValue))" + (isAssets ? " staticFile(\"\($0.staticPath)\")" : "") }.joined(separator: "\n")
                 let logoNote = isAssets ? (ProjectAssets.detectLogo(rootURL: root).map { "\nLogo: \($0.staticPath) (composition.logoPath)" } ?? "\nNo logo.* in assets/ yet.") : ""
-                return textResult("\(isAssets ? "assets" : "sample")/ (\(folder)):\n" + lines + logoNote)
+                let profileNote = isAssets ? "" : (FileManager.default.fileExists(atPath: root.appendingPathComponent("sample/style-profile.md").path)
+                    ? "\nStyle profile: sample/style-profile.md EXISTS — read and follow it; reuse it if the sample file name/size recorded in it still matches, do not re-analyse."
+                    : "\nStyle profile: sample/style-profile.md MISSING — analyse the sample frame-by-frame and write the detailed profile FIRST (see AGENTS.md Sample Style Profile section).")
+                return textResult("\(isAssets ? "assets" : "sample")/ (\(folder)):\n" + lines + logoNote + profileNote)
 
             case "get_selected_area":
                 if let resp = await ipc.send(IPCCommand(action: "get_selection")),
@@ -862,6 +868,7 @@ final class MCPHandler {
                 "sfxEnabled": .object(["type": .string("boolean")]),
                 "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5; scenes responsive. Size comes from exportQuality")]),
                 "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand/logo/CTA end card at the end (default true). False = no end card, ends on last content scene")]),
+                "captionsEnabled": .object(["type": .string("boolean"), "description": .string("Running bottom captions/subtitles (default true). False = no caption overlays")]),
                 "userScript": .object(["type": .string("string")]),
                 "languages": .object(["type": .string("array")])
             ], ["projectName", "destinationPath"]),
@@ -889,7 +896,8 @@ final class MCPHandler {
                 "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5")]),
                 "exportQuality": .object(["type": .string("string"), "description": .string("720p | 1080p | 4k")]),
                 "targetSceneSeconds": .object(["type": .string("number"), "description": .string("Target seconds per scene (default 6)")]),
-                "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand end card on/off")])
+                "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand end card on/off")]),
+                "captionsEnabled": .object(["type": .string("boolean"), "description": .string("Running bottom captions on/off (default on)")])
             ]),
             tool("add_scene", "Append a new scene clip to the timeline.", [
                 "projectPath": .object(["type": .string("string")]),
@@ -952,7 +960,7 @@ final class MCPHandler {
             tool("list_assets", "List assets/ files to USE in the video (logo/images/clips) with staticFile paths; assets/logo.* replaces the sample logo.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
-            tool("list_sample", "List sample/ reference files (style comes from the sample video — follow its style/motion/layout/pacing; never ship sample branding/logo, use assets/ branding instead).", [
+            tool("list_sample", "List sample/ reference files + style-profile status (style comes from the sample video: write/reuse detailed sample/style-profile.md first, follow it for script/visual/scenes; never ship sample branding/logo, use assets/ branding instead).", [
                 "projectPath": .object(["type": .string("string")])
             ]),
             tool("get_selected_area", "Get the exact region, frame, source file, and elements currently selected by the user's mouse on the video canvas.", [
