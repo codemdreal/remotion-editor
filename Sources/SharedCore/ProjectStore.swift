@@ -72,7 +72,7 @@ public final class ProjectStore {
         The user generates audio in ElevenLabs from the expression script (he may edit expressions or words there) and imports it into the app; Whisper alignment writes `alignment.json` + `alignment-summary.json`. If he edited WORDS in ElevenLabs, the final text must be pasted back (app: Script > Paste final ElevenLabs text; MCP `set_script` version=final) so the clean script matches the audio; tag-only edits change nothing.
 
         ### Command 2: "generate visual script" (only AFTER audio import + alignment)
-        1. Check alignment exists: `alignment-summary.json` in the project root, or MCP `get_alignment`. If missing, run MCP `align_audio`. If that fails, STOP and tell the user alignment failed — never guess sentence times.
+        1. Check alignment exists: `alignment-summary.json` in the project root, or MCP `get_alignment`. If missing, run MCP `align_audio`. If that fails, STOP and tell the user alignment failed — never guess sentence times. STALE alignment (sentence count in alignment-summary.json differs from the clean script, e.g. script was rewritten after audio sync): run MCP `align_audio` to re-align; if MCP is unavailable, STOP and tell the user exactly: "Alignment is stale. In Remotion Studio press the orange Re-align Audio button (top banner, or Script editor), then say generate visual script again." Never build from stale times.
         2. Read clean script sentences with real start/end seconds from alignment. Read `sample/style-profile.md` if it exists and follow it.
         3. Rewrite/finalize `scripts/visual-script-storyboard.txt` FROM THE ACTUAL AUDIO. Scene count approximate: real audio seconds / ~\(sceneSec) (example: 180s audio = about 30 scenes; 90s = about 15). Add or merge scenes as visuals need; never force an exact count. Keep good draft visuals; replace weak ones.
         4. Every entry exactly in this shape:
@@ -85,7 +85,7 @@ public final class ProjectStore {
         Checklist before saying done: [ ] alignment read [ ] every sentence covered exactly once [ ] scene count approx audio/\(sceneSec) [ ] real times in every entry [ ] >10s scenes have sub-visuals.
 
         ### Command 3: "make the video"
-        1. Read the FINAL `scripts/visual-script-storyboard.txt` and alignment sentences (`get_alignment`, sentences only; word times only for the one scene you are animating: `get_alignment` level=words, sentenceIndex=N). If the storyboard is still DRAFT or alignment is missing, STOP: tell the user to run Command 2 first (or run `align_audio` if only alignment is missing). Never build final timing from guesses.
+        1. Read the FINAL `scripts/visual-script-storyboard.txt` and alignment sentences (`get_alignment`, sentences only; word times only for the one scene you are animating: `get_alignment` level=words, sentenceIndex=N). If the storyboard is still DRAFT or alignment is missing, STOP: tell the user to run Command 2 first (or run `align_audio` if only alignment is missing). If alignment is STALE (its sentence count differs from the clean script), STOP: run `align_audio`, or tell the user to press the orange Re-align Audio button in Remotion Studio, then run Command 2 again. Never build final timing from guesses or stale times.
         2. Read `sample/style-profile.md` if present and follow it exactly (colours, type, layout, motion, pacing, caption style). Use exact files from `assets/` (logo there replaces any sample logo; never ship sample branding, never redraw a logo).
         3. Build scenes in `codes/src/scenes/` from the storyboard, one scene per entry, timing from alignment sentence boundaries. Layout must adapt to every export format in this file (use `useVideoConfig()`, percentages/flex, safe zones). \(captionsLine)
         4. Audio is the truth: NEVER cut, shorten, speed up or fade out the voiceover to hit a target. If audio is longer than planned, add scenes/sub-visuals.
@@ -144,6 +144,162 @@ public final class ProjectStore {
         ## Captions (v2.5.1): OFF for this project
         Running captions/subtitles are OFF. Do NOT add any caption/subtitle overlay, karaoke text, or bottom text bar anywhere in the video, even if the sample has captions. Big scene text from the storyboard is still allowed — only the running spoken-word captions are off. If the user later turns captions on in the app, this section will say ON; until then, no captions.
         """
+    }
+
+
+    /// Marker for the v2.5.2 Remotion skill section (migration idempotency).
+    public static let remotionSkillMarker = "## Required Skills (v2.5.2"
+
+    /// Required-skills section (v2.5.2). Before this, AGENTS.md only said
+    /// "follow the official Remotion documentation" and NO skill file was
+    /// actually in the project, so coding agents never loaded one. The
+    /// official Remotion Agent Skills (remotion.dev/docs/agents/skills,
+    /// github.com/remotion-dev/skills) are generated from the Remotion
+    /// monorepo under the Remotion License, which restricts
+    /// redistribution — so we do NOT vendor their text. Instead every
+    /// project carries our own original best-practices skill at
+    /// `.agents/skills/remotion-studio-best-practices/SKILL.md` (the
+    /// standard location OpenCode/Codex/Antigravity read; Claude Code via
+    /// the `.claude/skills` symlink), written by
+    /// `ensureRemotionSkillFiles`, plus the official install command for
+    /// users who want Remotion's full official set.
+    public static let remotionSkillSection = """
+    ## Required Skills (v2.5.2 — read the bundled skill ONCE before coding)
+    Before writing or modifying ANY video code in this project, you MUST read `.agents/skills/remotion-studio-best-practices/SKILL.md` in this project root, exactly once at the start of the coding session (token economy: do not re-read it per scene; compact after reading if your tool supports it). It is this app's own Remotion best-practices skill (compositions, Sequence timing, interpolate/spring, staticFile assets, fonts, audio, captions, rendering, common breakages) and it works offline. If your agent auto-loads skills from `.agents/skills/` (OpenCode, Codex, Antigravity) or `.claude/skills/` (Claude Code), it may already be loaded — then do not read it again.
+    - The OFFICIAL Remotion Agent Skills live at https://www.remotion.dev/docs/agents/skills (source: github.com/remotion-dev/skills). They are NOT bundled here (Remotion License restricts redistribution). If the user asks for the official skills, install them with `npx skills add remotion-dev/skills` in this project root (or `npx remotion skills add` inside `codes/`), which writes to `.agents/skills/` — never copy their text into this project by hand.
+    - If the bundled SKILL.md is missing, STOP and tell the user to reopen the project in Remotion Studio (the app backfills it), or install the official skills with the command above. Do not code from memory of generic React — Remotion breaks in specific ways (CSS animations, wall-clock timers, non-deterministic renders).
+    """
+
+    /// Our own original Remotion best-practices skill (v2.5.2), written
+    /// into every project. Facts follow the official Remotion docs
+    /// (remotion.dev); wording is ours — no vendored upstream text.
+    public static let remotionSkillFileContents = """
+    ---
+    name: remotion-studio-best-practices
+    description: Best practices for writing Remotion video code in a Remotion Studio project — compositions, Sequence timing, interpolate/spring animation, staticFile assets, fonts, audio, captions, responsive formats and rendering. Read once before writing or modifying scene code.
+    ---
+
+    # Remotion Best Practices (Remotion Studio)
+
+    Original guidance bundled by Remotion Studio, based on the official
+    Remotion documentation (https://www.remotion.dev/docs). The official
+    Remotion Agent Skills are at https://www.remotion.dev/docs/agents/skills
+    (install: `npx skills add remotion-dev/skills`); they are not copied
+    here because the Remotion License restricts redistribution.
+
+    ## The one rule everything follows
+    A Remotion video is a pure function of the frame number. Same frame in,
+    same pixels out, every render, on every machine.
+    - Get time ONLY from `useCurrentFrame()` and `useVideoConfig()` (`fps`,
+      `width`, `height`, `durationInFrames`). Seconds = frame / fps.
+    - NEVER use CSS animations/transitions, `setTimeout`, `Date.now()`,
+      `Math.random()` without a seeded `random(seed)` from `remotion`, or
+      requestAnimationFrame. They desync from the render clock.
+    - No side effects during render. Fetch/load with `delayRender()` /
+      `continueRender()` so the frame waits for the asset.
+
+    ## Compositions and timing
+    - A composition is registered with `<Composition id width height fps
+      durationInFrames component>`; `calculateMetadata` can derive
+      duration/size from props. In Remotion Studio projects the manifest
+      (`codes/project.remotion.json`) is the truth for size/fps/scenes.
+    - Sequence scenes with `<Sequence from={startFrame}
+      durationInFrames={n}>`; inside a Sequence, `useCurrentFrame()` is
+      relative to the sequence start. Use `<Series>` for back-to-back
+      scenes. `premountFor` pre-renders a sequence before it appears.
+    - Scene cuts in this app sit on sentence boundaries from the voice
+      alignment — never invent scene times; read `alignment-summary.json`
+      / MCP `get_alignment` (see AGENTS.md).
+
+    ## Animation
+    - `interpolate(frame, [inStart, inEnd], [outStart, outEnd], {easing,
+      extrapolateLeft: 'clamp', extrapolateRight: 'clamp'})` for linear
+      moves/fades/scales. Always clamp unless you truly want overshoot.
+    - `spring({frame, fps, config: {damping, stiffness, mass}})` for
+      natural entrances; delay with `frame - delayFrames` or `delay`.
+    - Drive transforms from these values (`transform: translateY(...)`,
+      `opacity`, `scale`). Kinetic text: reveal words by alignment word
+      times, not by guessing reading speed.
+    - Keep motion smooth at the project fps; avoid animating layout
+      properties that force reflow every frame when a transform does it.
+
+    ## Layout and formats
+    - Layout MUST adapt to every export format (16:9, 9:16, 1:1, 4:5):
+      use `useVideoConfig()` width/height, percentages/flex, and scale
+      type from the smaller dimension. Never hard-code pixel positions
+      for one size.
+    - Respect safe zones (AGENTS.md lists them per format): captions and
+      logos clear of platform UI, especially 9:16 bottom/top.
+    - `<AbsoluteFill>` for full-frame layers; stack layers in DOM order.
+
+    ## Assets, fonts, media
+    - Files in `codes/public/` are referenced with
+      `staticFile('assets/<name>')` — never relative filesystem paths,
+      never import from `public/`. User assets live in `assets/` and sync
+      to `codes/public/assets/`; use the exact logo file, never redraw it.
+    - Images: `<Img src={staticFile(...)} />` (waits for load). Video:
+      `<OffthreadVideo>` for rendered output. Audio: `<Audio>` with
+      `volume` (0-1) and `startFrom`/`endAt` in frames.
+    - Fonts: load before first frame — `@remotion/google-fonts` `loadFont()`
+      or `FontFace` + `delayRender()`. A font swapping mid-render is a
+      visible bug. Bengali text needs a Bengali-capable font (this app's
+      projects use Hind Siliguri).
+
+    ## Audio and captions
+    - The voiceover is the master clock: never cut, shorten, speed up or
+      fade it to hit a duration target. Add scenes/sub-visuals instead.
+    - Captions come ONLY from alignment sentence/word times — never
+      invent caption text or timing. Follow the project's Captions
+      on/off setting in AGENTS.md exactly.
+    - SFX sit under the voice (Whoosh at one-third volume on cuts in this
+      app); never let effects mask speech.
+
+    ## Rendering and preview
+    - Render with the local CLI (`npx remotion render <composition-id>
+      out.mp4 --codec h264`) or this app's `render_video` MCP tool; only
+      after audio is synced. Verify the output file exists and is not
+      empty before claiming success; on failure read only the log tail.
+    - After ANY `codes/src/` change, re-bundle the preview
+      (`rebuild_preview` MCP tool) so the app preview matches the render.
+    - Determinism check before render: no unseeded randomness, no
+      wall-clock reads, no network fetches without delayRender.
+
+    ## Common breakages (weak-model checklist)
+    - CSS `animation:`/`transition:` in a scene -> replace with
+      interpolate/spring from useCurrentFrame.
+    - `setTimeout` to advance scenes -> Sequence from/durationInFrames.
+    - Hard-coded 1920x1080 positions -> useVideoConfig + percentages.
+    - `<img src="public/...">` -> `<Img src={staticFile('...')} />`.
+    - Text clipped in 9:16 -> safe zones + scale from smaller dimension.
+    - Captions guessed from script order -> alignment times only.
+    - Reading node_modules/player.js/package-lock -> never; token waste.
+    """
+
+    /// Writes the bundled skill into a project (v2.5.2): real file at
+    /// `.agents/skills/remotion-studio-best-practices/SKILL.md`, plus a
+    /// `.claude/skills` symlink to `.agents/skills` for Claude Code
+    /// (same layout `npx remotion skills add` produces). Never
+    /// overwrites an existing file/symlink — user edits win.
+    public func ensureRemotionSkillFiles(rootURL: URL) {
+        let fm = FileManager.default
+        let skillDir = rootURL.appendingPathComponent(
+            ".agents/skills/remotion-studio-best-practices")
+        let skillURL = skillDir.appendingPathComponent("SKILL.md")
+        if !fm.fileExists(atPath: skillURL.path) {
+            try? fm.createDirectory(at: skillDir, withIntermediateDirectories: true)
+            try? Self.remotionSkillFileContents.write(
+                to: skillURL, atomically: true, encoding: .utf8)
+        }
+        let claudeSkills = rootURL.appendingPathComponent(".claude/skills")
+        if !fm.fileExists(atPath: claudeSkills.path),
+           (try? fm.destinationOfSymbolicLink(atPath: claudeSkills.path)) == nil {
+            try? fm.createDirectory(
+                at: rootURL.appendingPathComponent(".claude"),
+                withIntermediateDirectories: true)
+            try? fm.createSymbolicLink(
+                atPath: claudeSkills.path,
+                withDestinationPath: "../.agents/skills")
+        }
     }
 
     /// .gitignore written into every scaffolded project root (v2.2.0).
@@ -564,6 +720,7 @@ public final class ProjectStore {
         """
         try mcpConfig.write(to: rootURL.appendingPathComponent(".mcp.json"), atomically: true, encoding: .utf8)
         try Self.projectGitignore.write(to: rootURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        ensureRemotionSkillFiles(rootURL: rootURL)
 
         // Write README.md documenting project settings
         let readme = """
@@ -602,9 +759,7 @@ public final class ProjectStore {
         let agentsMd = """
         # AGENTS.md — \(projectName)
 
-        ## Required Skills
-        Before writing or modifying any video code in this workspace, you MUST read and follow:
-        - Remotion best practices: follow the official Remotion documentation for compositions, sequences, and rendering.
+        \(Self.remotionSkillSection)
 
         \(Self.shortCommandsSection(durationLabel: effectiveDuration.displayLabel, targetSceneSec: project.composition.effectiveTargetSceneSeconds, captionsEnabled: captionsEnabled))
 
@@ -797,7 +952,15 @@ public final class ProjectStore {
 
     /// Existing projects predate alignment.json: append the instruction to
     /// their AGENTS.md once so the code editor knows to read it.
+    /// Backfill project instructions + bundled skill (existing projects).
+    /// Public so the app can run it on project open, not only on alignment.
+    public func ensureProjectInstructions(rootURL: URL) {
+        ensureAlignmentInstruction(rootURL: rootURL)
+    }
+
     private func ensureAlignmentInstruction(rootURL: URL) {
+        // v2.5.2: bundled Remotion skill files (never overwrites edits).
+        ensureRemotionSkillFiles(rootURL: rootURL)
         let agentsURL = rootURL.appendingPathComponent("AGENTS.md")
         guard var text = try? String(contentsOf: agentsURL, encoding: .utf8) else { return }
         var changed = false
@@ -838,6 +1001,22 @@ public final class ProjectStore {
         // v2.5.1 migration: captions setting (legacy projects default ON).
         if !text.contains(Self.captionsMarker) {
             text += "\n\n" + Self.captionsSection(enabled: true) + "\n"
+            changed = true
+        }
+        // v2.5.2 migration: bundled Remotion skill pointer (replaces the
+        // old generic "follow the official documentation" line, which
+        // pointed at no actual skill file in the project).
+        if !text.contains(Self.remotionSkillMarker) {
+            text += "\n\n" + Self.remotionSkillSection + "\n"
+            changed = true
+        }
+        // v2.5.2 migration: stale-alignment recovery (Re-align button).
+        if !text.contains("Stale Alignment Recovery (v2.5.2") {
+            text += """
+
+            ## Stale Alignment Recovery (v2.5.2)
+            If the clean script changed after audio sync, alignment is STALE (alignment-summary.json sentence count differs from the clean script). Never guess or reuse stale sentence times. Run MCP `align_audio` to re-align; if MCP is unavailable, STOP and tell the user exactly: "Alignment is stale. In Remotion Studio press the orange Re-align Audio button (top banner, or Script editor), then say generate visual script again."
+            """
             changed = true
         }
         // v2.2.0 migration: scaffold .gitignore for existing projects.

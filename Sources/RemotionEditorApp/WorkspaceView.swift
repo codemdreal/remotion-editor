@@ -46,6 +46,10 @@ public struct WorkspaceView: View {
                 WaitingForAudioBanner(viewModel: viewModel)
             }
 
+            if let staleNote = viewModel.alignmentStaleNote {
+                StaleAlignmentBanner(viewModel: viewModel, note: staleNote)
+            }
+
             if viewModel.alignmentProgress != .idle {
                 AlignmentBanner(viewModel: viewModel)
             }
@@ -308,6 +312,42 @@ public struct WorkspaceView: View {
         }
     }
 
+}
+
+// MARK: - Stale alignment banner (v2.5.2)
+
+/// Flat solid orange banner shown when the script changed after audio
+/// sync (alignment.json bound to old sentences). One prominent button
+/// re-syncs + re-aligns; without it the user had no recovery in the app
+/// once the waiting-for-audio banner (old Sync Now home) disappeared.
+private struct StaleAlignmentBanner: View {
+    @ObservedObject var viewModel: EditorViewModel
+    let note: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.title3)
+                .foregroundStyle(.orange)
+            Text(note)
+                .font(.callout.bold())
+                .lineLimit(2)
+            Spacer(minLength: 8)
+            Button {
+                viewModel.realignAudio()
+            } label: {
+                Label("Re-align Audio", systemImage: "waveform")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .fixedSize()
+            .disabled(viewModel.alignmentProgress.isActive
+                      || viewModel.flowState == .rendering)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.12))
+    }
 }
 
 // MARK: - Whisper alignment banner (v2.1.0)

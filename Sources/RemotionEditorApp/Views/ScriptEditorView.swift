@@ -117,10 +117,25 @@ public struct ScriptEditorView: View {
             }
 
             if viewModel.flowState == .audioSynced || viewModel.flowState == .done {
-                Label("Audio is already synced. Editing the script will require new audio and re-sync.",
-                      systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                HStack(spacing: 12) {
+                    Label(viewModel.alignmentStaleNote
+                          ?? "Audio is already synced. Editing the script will require new audio and re-sync.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Spacer(minLength: 8)
+                    // Always available after sync (v2.5.2): recovery when
+                    // the script changed after sync and alignment is stale.
+                    Button {
+                        viewModel.realignAudio()
+                    } label: {
+                        Label("Re-align Audio", systemImage: "waveform")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .fixedSize()
+                    .disabled(viewModel.alignmentProgress.isActive)
+                }
             }
 
             HStack {

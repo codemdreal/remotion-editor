@@ -58,6 +58,10 @@ public final class EditorViewModel: ObservableObject {
     @Published public private(set) var saveStatus: ProjectSaveStatus = .unsaved
     /// Whisper word+sentence alignment progress (v2.1.0).
     @Published public private(set) var alignmentProgress: WhisperProgress = .idle
+    /// Set when alignment.json no longer matches the clean script
+    /// (v2.5.2 — script changed after sync, e.g. by a coding agent).
+    /// Drives the orange stale banner with its Re-align Audio button.
+    @Published public private(set) var alignmentStaleNote: String?
     /// Auto-sync dropped voiceover audio to the script (v2.3.0).
     /// Default OFF: audio syncs only when the user turns this on
     /// (or presses Sync Now). Persisted across launches.
@@ -89,6 +93,8 @@ public final class EditorViewModel: ObservableObject {
     private var lastManifestModDate: Date?
     private var lastProjectDataModDate: Date?
     private var lastPlayerJSModDate: Date?
+    private var lastCleanScriptModDate: Date?
+    private var lastAlignmentModDate: Date?
     private static let recentsKey = "recentRemotionProjects"
 
     public static var templatesRootURL: URL { AppPaths.templatesRootURL }
@@ -182,8 +188,29 @@ public final class EditorViewModel: ObservableObject {
         if shouldReloadProject || playerChanged {
             updateTrackedDiskTimestamps(codesURL: codesURL)
         }
+        checkExternalScriptChanges()
         checkAudioFolderForVoiceover()
         refreshSampleFiles()
+    }
+
+    /// A coding agent can rewrite the clean script (or re-align via MCP)
+    /// while the app is open. Pick that up so the stale banner appears
+    /// without reopening the project. Unsaved in-app edits always win.
+    private func checkExternalScriptChanges() {
+        guard let root = projectRootDirectory else { return }
+        let fm = FileManager.default
+        let scriptURL = store.cleanScriptURL(rootURL: root)
+        let scriptDate = (try? fm.attributesOfItem(atPath: scriptURL.path)[.modificationDate]) as? Date
+        if let scriptDate, scriptDate != lastCleanScriptModDate {
+            lastCleanScriptModDate = scriptDate
+            if !scriptDirty { loadScriptsFromDisk() }
+        }
+        let alignmentURL = store.alignmentURL(rootURL: root)
+        let alignmentDate = (try? fm.attributesOfItem(atPath: alignmentURL.path)[.modificationDate]) as? Date
+        if let alignmentDate, alignmentDate != lastAlignmentModDate {
+            lastAlignmentModDate = alignmentDate
+            refreshAlignmentStaleness()
+        }
     }
 
     public var hasOpenProject: Bool {
@@ -327,6 +354,9 @@ public final class EditorViewModel: ObservableObject {
             recordRecentProject(name: loaded.projectName, rootURL: resolved.rootURL, width: loaded.composition.width, height: loaded.composition.height)
         }
         updateTrackedDiskTimestamps(codesURL: resolved.codesURL)
+        // Backfill bundled skill + instruction sections into older
+        // projects on open (marker-guarded, never overwrites edits).
+        store.ensureProjectInstructions(rootURL: resolved.rootURL)
         refreshSampleFiles()
         loadScriptsFromDisk()
         analyzeAllAudioTracks()
@@ -344,6 +374,25 @@ public final class EditorViewModel: ObservableObject {
         expressionScript = scripts.expression
         visualScript = scripts.visual
         scriptDirty = false
+        let fm = FileManager.default
+        lastCleanScriptModDate = (try? fm.attributesOfItem(
+            atPath: store.cleanScriptURL(rootURL: root).path)[.modificationDate]) as? Date
+        lastAlignmentModDate = (try? fm.attributesOfItem(
+            atPath: store.alignmentURL(rootURL: root).path)[.modificationDate]) as? Date
+        refreshAlignmentStaleness()
+    }
+
+    /// Recompute the stale-alignment note from disk (v2.5.2). Called on
+    /// project open, script reload, external script/alignment change,
+    /// and after alignment finishes.
+    public func refreshAlignmentStaleness() {
+        guard let root = projectRootDirectory else {
+            alignmentStaleNote = nil
+            return
+        }
+        alignmentStaleNote = AlignmentStaleness.note(
+            cleanScript: cleanScript,
+            alignment: store.readAlignment(rootURL: root))
     }
 
     /// Saves the edited script; timestamps regenerate. Editing after audio
@@ -467,11 +516,52 @@ public final class EditorViewModel: ObservableObject {
             lastSeenVoiceoverSize = size
             return // wait one tick for the copy to finish
         }
+        syncAndAlign(root: root, voiceover: voiceover,
+                     undoLabel: "Sync Scenes to Audio")
+    }
+
+    /// Re-sync + Whisper re-align on demand (v2.5.2), from ANY flow
+    /// state except rendering / alignment already running. Recovery for
+    /// a stale alignment: script changed after the first sync (often by
+    /// a coding agent in the project folder), when the waiting-for-audio
+    /// banner — the old home of Sync Now — no longer exists. Acts
+    /// immediately: no size-settle wait, the audio file is already here.
+    public func realignAudio() {
+        guard let root = projectRootDirectory else { return }
+        guard flowState != .rendering else {
+            statusMessage = "Rendering in progress — re-align after it finishes."
+            return
+        }
+        guard alignmentTask == nil, !alignmentProgress.isActive else {
+            statusMessage = "Alignment is already running."
+            return
+        }
+        guard !scriptDirty else {
+            statusMessage = "Save the script first, then press Re-align Audio."
+            return
+        }
+        guard let voiceover = store.findVoiceoverInAudioFolder(rootURL: root) else {
+            statusMessage = "No voiceover audio found in audio/ — drop the audio file there first, then press Re-align Audio."
+            return
+        }
+        // The script on disk is the truth (an agent may have rewritten
+        // it after sync); reload before aligning, and forget the
+        // folder-watch settle state so nothing swallows this call.
+        loadScriptsFromDisk()
+        lastSeenVoiceoverPath = nil
+        lastSeenVoiceoverSize = -1
+        syncAndAlign(root: root, voiceover: voiceover,
+                     undoLabel: "Re-align Scenes to Audio")
+    }
+
+    /// Shared tail of first sync and re-align: retime scenes to the
+    /// voiceover (undoable), then Whisper-align script to voice.
+    private func syncAndAlign(root: URL, voiceover: URL, undoLabel: String) {
         do {
             project = try store.syncProjectToVoiceover(rootURL: root, voiceoverURL: voiceover)
             selectedSceneId = project.scenes.first?.id
             projectRevision += 1
-            recordUndoChange(label: "Sync Scenes to Audio")
+            recordUndoChange(label: undoLabel)
             saveStatus = .saved(at: Date(), autosave: true)
             webReloadTick += 1
             analyzeAllAudioTracks()
@@ -524,6 +614,7 @@ public final class EditorViewModel: ObservableObject {
                     ?? error.localizedDescription
                 self.alignmentProgress = .failed(message)
                 self.statusMessage = message
+                self.refreshAlignmentStaleness()
             }
             self.alignmentTask = nil
         }

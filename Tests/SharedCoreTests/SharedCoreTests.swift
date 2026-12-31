@@ -1141,4 +1141,120 @@ extension SharedCoreTests {
         XCTAssertNil(decoded?.matchQuality)
         XCTAssertNil(decoded?.matchQualityWarning)
     }
+
+    func testAlignmentStalenessDetection() {
+        let alignment = VoiceAlignment(
+            audioFile: "v.mp3", model: "t", durationSeconds: 12,
+            sentences: [
+                AlignedSentence(text: "Alpha opens.", start: 0, end: 6, words: []),
+                AlignedSentence(text: "Beta closes.", start: 6, end: 12, words: []),
+            ])
+        // Matching script: not stale. No alignment / empty script: nil.
+        XCTAssertNil(AlignmentStaleness.note(
+            cleanScript: "Alpha opens. Beta closes.", alignment: alignment))
+        XCTAssertNil(AlignmentStaleness.note(
+            cleanScript: "Alpha opens. Beta closes.", alignment: nil))
+        XCTAssertNil(AlignmentStaleness.note(cleanScript: "", alignment: alignment))
+        // The live bug: script rewritten after sync (7 aligned, 40 new).
+        let many = (1...40).map { "Sentence number \($0) here." }
+            .joined(separator: " ")
+        let stale = AlignmentStaleness.note(cleanScript: many, alignment: alignment)
+        XCTAssertEqual(stale,
+            "Alignment is stale — script has 40 sentences, alignment has 2. Re-align to bind scenes/storyboard to real times.")
+        // Same count, different words: still stale.
+        let rewritten = AlignmentStaleness.note(
+            cleanScript: "Gamma starts. Delta ends.", alignment: alignment)
+        XCTAssertTrue(rewritten?.contains("words changed") == true)
+        // Bengali danda sentences split the same way alignment splits.
+        let bn = VoiceAlignment(
+            audioFile: "v.mp3", model: "t", durationSeconds: 4,
+            sentences: [AlignedSentence(text: "প্রথম বাক্য।", start: 0, end: 4, words: [])])
+        XCTAssertNotNil(AlignmentStaleness.note(
+            cleanScript: "প্রথম বাক্য। দ্বিতীয় বাক্য।", alignment: bn))
+        XCTAssertNil(AlignmentStaleness.note(
+            cleanScript: "প্রথম বাক্য।", alignment: bn))
+    }
+
+    func testStaleRecoveryInstructionMigrationIdempotent() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("stalemig-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tpl = root.appendingPathComponent("tpl")
+        try FileManager.default.createDirectory(
+            at: tpl.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try "{}".write(to: tpl.appendingPathComponent("package.json"),
+                       atomically: true, encoding: .utf8)
+        let projRoot = root.appendingPathComponent("proj")
+        let store = ProjectStore()
+        _ = try store.createStructuredProject(
+            templateURL: tpl, blankTemplateURL: tpl, rootURL: projRoot,
+            projectName: "StaleDemo", width: 720, height: 1280, fps: 60,
+            brandName: "B", websiteUrl: "x.com", ctaText: "Go", ratioLabel: "9:16",
+            userScript: "Alpha opens. Beta closes.", templateMode: .fromSample)
+        // New projects carry the recovery line from birth.
+        let agentsURL = projRoot.appendingPathComponent("AGENTS.md")
+        var agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertTrue(agents.contains("Re-align Audio"))
+        // Simulate a pre-v2.5.2 project: section arrives once, never twice.
+        try "# AGENTS.md — StaleDemo\n\nOld instructions, alignment.json mentioned.\n"
+            .write(to: agentsURL, atomically: true, encoding: .utf8)
+        let alignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 12,
+            sentences: [
+                AlignedSentence(text: "Alpha opens.", start: 0, end: 6, words: []),
+                AlignedSentence(text: "Beta closes.", start: 6, end: 12, words: []),
+            ])
+        _ = try store.applyAlignment(alignment, rootURL: projRoot)
+        agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertEqual(agents.components(separatedBy: "Stale Alignment Recovery (v2.5.2)").count - 1, 1)
+        _ = try store.applyAlignment(alignment, rootURL: projRoot)
+        agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertEqual(agents.components(separatedBy: "Stale Alignment Recovery (v2.5.2)").count - 1, 1)
+    }
+
+    func testBundledRemotionSkillScaffoldAndBackfill() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("skillmig-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tpl = root.appendingPathComponent("tpl")
+        try FileManager.default.createDirectory(
+            at: tpl.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try "{}".write(to: tpl.appendingPathComponent("package.json"),
+                       atomically: true, encoding: .utf8)
+        let projRoot = root.appendingPathComponent("proj")
+        let store = ProjectStore()
+        _ = try store.createStructuredProject(
+            templateURL: tpl, blankTemplateURL: tpl, rootURL: projRoot,
+            projectName: "SkillDemo", width: 720, height: 1280, fps: 60,
+            brandName: "B", websiteUrl: "x.com", ctaText: "Go", ratioLabel: "9:16",
+            userScript: "Alpha opens. Beta closes.", templateMode: .fromSample)
+        // New project carries the actual skill file + Claude symlink.
+        let skillURL = projRoot.appendingPathComponent(
+            ".agents/skills/remotion-studio-best-practices/SKILL.md")
+        let skill = try String(contentsOf: skillURL, encoding: .utf8)
+        XCTAssertTrue(skill.contains("name: remotion-studio-best-practices"))
+        XCTAssertTrue(skill.contains("useCurrentFrame"))
+        XCTAssertTrue(skill.contains("staticFile"))
+        let linkDest = try FileManager.default.destinationOfSymbolicLink(
+            atPath: projRoot.appendingPathComponent(".claude/skills").path)
+        XCTAssertEqual(linkDest, "../.agents/skills")
+        // AGENTS.md points at the exact path, no generic line remains.
+        let agentsURL = projRoot.appendingPathComponent("AGENTS.md")
+        var agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertTrue(agents.contains(".agents/skills/remotion-studio-best-practices/SKILL.md"))
+        XCTAssertTrue(agents.contains("npx skills add remotion-dev/skills"))
+        XCTAssertFalse(agents.contains(
+            "Remotion best practices: follow the official Remotion documentation"))
+        // Existing project: backfill once, never overwrite user edits.
+        try "# AGENTS.md — SkillDemo\n\nOld instructions.\n"
+            .write(to: agentsURL, atomically: true, encoding: .utf8)
+        try "USER EDITED SKILL".write(to: skillURL, atomically: true, encoding: .utf8)
+        store.ensureProjectInstructions(rootURL: projRoot)
+        agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.remotionSkillMarker).count - 1, 1)
+        XCTAssertEqual(try String(contentsOf: skillURL, encoding: .utf8), "USER EDITED SKILL")
+        store.ensureProjectInstructions(rootURL: projRoot)
+        agents = try String(contentsOf: agentsURL, encoding: .utf8)
+        XCTAssertEqual(agents.components(separatedBy: ProjectStore.remotionSkillMarker).count - 1, 1)
+    }
 }

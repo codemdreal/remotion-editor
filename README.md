@@ -2,6 +2,43 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover Whisper word+sentence alignment tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v2.5.2 — Re-align Audio button, stale banner, bundled Remotion skill
+
+**Bundled skill (same release):** generated `AGENTS.md` used to say only
+"follow the official Remotion documentation" and no skill file was
+actually in the project, so coding agents never loaded one (the New
+Project sheet also misleadingly claimed "/remotion skills"). Verified
+official source: https://www.remotion.dev/docs/agents/skills /
+github.com/remotion-dev/skills (`npx remotion skills add`, installs to
+`.agents/skills/`). Those skills are generated from the Remotion
+monorepo under the Remotion License, which restricts redistribution, so
+they are NOT vendored here. Instead every project now carries this
+app's own original best-practices skill at
+`.agents/skills/remotion-studio-best-practices/SKILL.md` (standard
+location OpenCode/Codex/Antigravity read; `.claude/skills` symlink for
+Claude Code, same layout the official installer produces), AGENTS.md
+orders agents to read it exactly once before coding (token economy),
+and gives the official install command
+(`npx skills add remotion-dev/skills`) for the full official set.
+Existing projects gain the skill + section on open/alignment,
+marker-guarded, never overwriting user edits.
+
+Bug fix (hit live 2026-12-31): Sync Now existed only in the
+waiting-for-audio banner, so once audio was synced there was no way in
+the app to re-sync/re-align when the script changed afterwards (e.g. a
+coding agent rewrote it: alignment bound to 7 old sentences, new script
+40 sentences). Now the app detects a stale alignment (sentence count /
+words vs the clean script, same splitter alignment uses — checked on
+project open, script reload, external script/alignment edits while the
+app is open, and after alignment) and shows an orange banner with a
+prominent **Re-align Audio** button. The same button is always
+available in the Script editor after sync. Re-align reloads the script
+from disk, re-syncs scenes to the existing voiceover in `audio/`
+(undoable) and re-runs Whisper alignment immediately — no waiting
+banner, no size-settle delay. Generated project `AGENTS.md` tells
+agents the same recovery (MCP `align_audio`, else ask for the button);
+existing projects gain that section once via migration.
+
 ## v2.5.1 — Three short commands, all rules inside the project
 
 Md Real's exact workflow (2026-12-31): he creates the project in the app

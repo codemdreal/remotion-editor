@@ -171,6 +171,36 @@ public enum ScriptSentences {
     }
 }
 
+/// Stale-alignment detection (v2.5.2): the script can change AFTER audio
+/// sync (a coding agent rewrites it in the project folder), leaving
+/// alignment.json bound to the old sentences while the app still says
+/// "Audio synced". Compare with the SAME sentence splitter alignment
+/// uses, so counts always agree with what a re-align would produce.
+public enum AlignmentStaleness {
+    /// Human note when alignment no longer matches the clean script,
+    /// else nil (no alignment yet, empty script, or still matching).
+    public static func note(cleanScript: String,
+                            alignment: VoiceAlignment?) -> String? {
+        guard let alignment else { return nil }
+        let scriptSentences = ScriptSentences.split(cleanScript)
+        guard !scriptSentences.isEmpty else { return nil }
+        if scriptSentences.count != alignment.sentences.count {
+            return "Alignment is stale — script has \(scriptSentences.count) sentences, alignment has \(alignment.sentences.count). Re-align to bind scenes/storyboard to real times."
+        }
+        // Same count but different words (script rewritten sentence for
+        // sentence): still stale — timings belong to the old words.
+        let scriptWords = scriptSentences.flatMap { ScriptSentences.words(of: $0) }
+            .map(ScriptSentences.normalized).filter { !$0.isEmpty }
+        let alignedWords = alignment.sentences.map(\.text)
+            .flatMap { ScriptSentences.words(of: $0) }
+            .map(ScriptSentences.normalized).filter { !$0.isEmpty }
+        if scriptWords != alignedWords {
+            return "Alignment is stale — script words changed since alignment (\(scriptSentences.count) sentences). Re-align to bind scenes/storyboard to real times."
+        }
+        return nil
+    }
+}
+
 public enum ForcedAlignment {
     /// Force-aligns Whisper word timings onto the script sentences.
     /// Token-level sequence alignment (edit distance): exact word = free,
