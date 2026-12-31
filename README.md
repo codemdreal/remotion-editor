@@ -2,6 +2,28 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover Whisper word+sentence alignment tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v2.4.0 — 4K presets for every ratio + export quality
+
+Every ratio now has a 4K preset: 9:16 2160x3840, 16:9 3840x2160,
+1:1 2160x2160, 4:5 2160x2700 (New Project picker, Inspector format
+presets, MCP `aspectPreset` values `9:16_4k` / `16:9_4k` / `1:1_4k` /
+`4:5_4k`). Export gained a quality tier — 720p / 1080p / 4K — in the
+export sheet, the Inspector, and MCP (`exportQuality` on create/update,
+`quality` on `render_video`); it scales every selected format
+proportionally (4K = double the 1080p size) and is saved in the project
+(old projects default to 1080p). Non-1080p files get a quality suffix
+(`-16x9-4k.mp4`, `-9x16-720p.mp4`) so qualities never overwrite each
+other. Picking a 4K preset defaults the export quality to 4K. Note: 4K
+renders take roughly 4x the time and memory of 1080p. MCP server 1.5.0.
+
+Also fixed: audio sync no longer makes the first scene huge. Pause-sync
+used to take the first detected pauses greedily, so TTS voiceover with
+no detectable silence until late (e.g. first pause at 40s of 60s) gave
+scene 1 ~40s and squeezed the rest. Cuts now start from balanced ideal
+positions and snap to the nearest pause/sentence start, with a sanity
+cap of 2.5x the average scene length; sentence-sync gets the same guard
+when sentence starts cluster late.
+
 ## v2.2.0 — Token economy (cheaper AI sessions)
 
 One 102s video burned 13.4M tokens in 50 requests (mostly cache-read

@@ -597,7 +597,8 @@ public final class EditorViewModel: ObservableObject {
         sampleFileURL: URL? = nil,
         duration: DurationSpec? = nil,
         exportFormats: [ExportFormat] = [],
-        brandEndCardEnabled: Bool = true
+        brandEndCardEnabled: Bool = true,
+        exportQuality: ExportQuality = .p1080
     ) throws {
         let created = try store.createStructuredProject(
             templateURL: Self.defaultTemplateURL,
@@ -625,7 +626,8 @@ public final class EditorViewModel: ObservableObject {
             sampleFileURL: sampleFileURL,
             duration: duration,
             exportFormats: exportFormats,
-            brandEndCardEnabled: brandEndCardEnabled
+            brandEndCardEnabled: brandEndCardEnabled,
+            exportQuality: exportQuality
         )
         self.projectRootDirectory = rootURL
         self.projectDirectory = rootURL.appendingPathComponent("codes")
@@ -1044,12 +1046,21 @@ public final class EditorViewModel: ObservableObject {
     }
 
     public func startRender(outputURL: URL, codec: String = "h264") {
-        // Single-file render (IPC): format from the file name suffix if any.
+        // Single-file render (IPC): format + quality from the file name
+        // suffix if any ("-16x9-4k.mp4"), else the project defaults.
+        let name = outputURL.lastPathComponent
         let format = ExportFormat.allCases.first {
-            outputURL.lastPathComponent.contains("-\($0.fileSuffix).")
+            name.contains("-\($0.fileSuffix).") || name.contains("-\($0.fileSuffix)-")
         } ?? project.composition.effectiveExportFormats.first ?? .vertical9x16
-        startRenderQueue(formats: [format], baseName: outputURL.deletingPathExtension().lastPathComponent
-            .replacingOccurrences(of: "-\(format.fileSuffix)", with: ""),
+        let quality = ExportQuality.allCases.first {
+            $0 != .p1080 && name.contains("-\(format.fileSuffix)-\($0.fileSuffix).")
+        } ?? project.composition.effectiveExportQuality
+        var base = outputURL.deletingPathExtension().lastPathComponent
+        if quality != .p1080 {
+            base = base.replacingOccurrences(of: "-\(quality.fileSuffix)", with: "")
+        }
+        base = base.replacingOccurrences(of: "-\(format.fileSuffix)", with: "")
+        startRenderQueue(formats: [format], baseName: base, quality: quality,
             outputDirectory: outputURL.deletingLastPathComponent(), codec: codec)
     }
 
@@ -1058,6 +1069,7 @@ public final class EditorViewModel: ObservableObject {
     /// with per-format progress. One failure stops the queue and surfaces
     /// the real error; finished outputs stay listed.
     public func startRenderQueue(formats: [ExportFormat], baseName: String,
+                                 quality: ExportQuality? = nil,
                                  outputDirectory: URL? = nil, codec: String = "h264") {
         guard let dir = projectDirectory else { return }
         guard flowState.canRender else {
@@ -1069,8 +1081,10 @@ public final class EditorViewModel: ObservableObject {
             statusMessage = "Select at least one export format"
             return
         }
+        let quality = quality ?? project.composition.effectiveExportQuality
         // Remember the selection as the project default for next time.
         project.composition.exportFormats = queue
+        project.composition.exportQuality = quality
         project.composition.flowState = .rendering
         persistAndNotify(recordUndo: false)
         showRenderSheet = true
@@ -1080,7 +1094,7 @@ public final class EditorViewModel: ObservableObject {
         let outDir = outputDirectory ?? outputsDirectory
             ?? dir.deletingLastPathComponent().appendingPathComponent("outputs")
         renderProgress = RenderProgress(isRendering: true, totalFrames: total,
-            phase: "Queued \(queue.count) format(s): \(queue.map { $0.rawValue }.joined(separator: ", "))",
+            phase: "Queued \(queue.count) format(s) at \(quality.displayName): \(queue.map { $0.rawValue }.joined(separator: ", "))",
             queueIndex: 0, queueTotal: queue.count)
 
         Task {
@@ -1088,16 +1102,16 @@ public final class EditorViewModel: ObservableObject {
             do {
                 for (idx, format) in queue.enumerated() {
                     let outURL = outDir.appendingPathComponent(
-                        RemotionProject.outputFileName(base: baseName, format: format))
-                    let props = try snapshot.renderPropsData(format: format)
+                        RemotionProject.outputFileName(base: baseName, format: format, quality: quality))
+                    let props = try snapshot.renderPropsData(format: format, quality: quality)
                     _ = try await renderManager.render(
                         projectDirectory: dir,
                         compositionId: compId,
                         outputURL: outURL,
                         codec: codec,
                         propsData: props,
-                        width: format.width,
-                        height: format.height,
+                        width: format.width(quality: quality),
+                        height: format.height(quality: quality),
                         totalFrames: total
                     ) { [weak self] prog in
                         Task { @MainActor in
@@ -1105,10 +1119,10 @@ public final class EditorViewModel: ObservableObject {
                             var p = prog
                             p.queueIndex = idx + 1
                             p.queueTotal = queue.count
-                            p.formatLabel = format.rawValue
+                            p.formatLabel = "\(format.rawValue) \(quality.displayName)"
                             p.completedOutputs = completed
                             if p.phase != "Complete" {
-                                p.phase = "[\(idx + 1)/\(queue.count) \(format.rawValue)] " + p.phase
+                                p.phase = "[\(idx + 1)/\(queue.count) \(format.rawValue) \(quality.displayName)] " + p.phase
                             }
                             self.renderProgress = p
                         }

@@ -348,6 +348,21 @@ public enum SentenceSceneRetiming {
             }
             cuts.sort()
         }
+        // Sanity guard (v2.4.0): sentence starts can cluster late when
+        // early script words fail to match (first sentence start of
+        // sentence 2 at 40s of 60s), which would make scene 1 huge and
+        // squeeze the rest — the same failure pause-sync had. When the
+        // sentence-bound cuts are unbalanced, fall back to balanced
+        // ideals snapped to the nearest sentence/word start.
+        if BalancedCuts.isUnbalanced(cuts: cuts, totalSec: total) {
+            let ideals = (1..<scenes.count).map {
+                total * Double($0) / Double(scenes.count)
+            }
+            let candidates = sentences.map(\.start)
+                + sentences.flatMap { $0.words.map(\.start) }
+            cuts = BalancedCuts.cuts(ideals: ideals, candidates: candidates,
+                                     totalSec: total)
+        }
         let boundaries = [0.0] + cuts + [total]
         var out = scenes
         for i in out.indices {

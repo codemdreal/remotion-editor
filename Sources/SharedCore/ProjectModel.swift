@@ -623,6 +623,10 @@ public enum VideoAspectPreset: String, Codable, CaseIterable, Sendable, Identifi
     case landscape1080 = "16:9_1080p"
     case square1080 = "1:1_1080p"
     case portrait4x5 = "4:5_1080p"
+    case vertical4K = "9:16_4k"
+    case landscape4K = "16:9_4k"
+    case square4K = "1:1_4k"
+    case portrait4x5_4K = "4:5_4k"
 
     public var id: String { rawValue }
 
@@ -633,15 +637,19 @@ public enum VideoAspectPreset: String, Codable, CaseIterable, Sendable, Identifi
         case .landscape1080: return "16:9 Landscape (1920×1080) — YouTube"
         case .square1080: return "1:1 Square (1080×1080) — Social Feed"
         case .portrait4x5: return "4:5 Portrait (1080×1350) — LinkedIn / IG"
+        case .vertical4K: return "9:16 Vertical 4K (2160×3840) — Reels / Shorts"
+        case .landscape4K: return "16:9 Landscape 4K (3840×2160) — YouTube"
+        case .square4K: return "1:1 Square 4K (2160×2160) — Social Feed"
+        case .portrait4x5_4K: return "4:5 Portrait 4K (2160×2700) — LinkedIn / IG"
         }
     }
 
     public var ratioLabel: String {
         switch self {
-        case .vertical720, .vertical1080: return "9:16"
-        case .landscape1080: return "16:9"
-        case .square1080: return "1:1"
-        case .portrait4x5: return "4:5"
+        case .vertical720, .vertical1080, .vertical4K: return "9:16"
+        case .landscape1080, .landscape4K: return "16:9"
+        case .square1080, .square4K: return "1:1"
+        case .portrait4x5, .portrait4x5_4K: return "4:5"
         }
     }
 
@@ -650,6 +658,8 @@ public enum VideoAspectPreset: String, Codable, CaseIterable, Sendable, Identifi
         case .vertical720: return 720
         case .vertical1080, .square1080, .portrait4x5: return 1080
         case .landscape1080: return 1920
+        case .vertical4K, .square4K, .portrait4x5_4K: return 2160
+        case .landscape4K: return 3840
         }
     }
 
@@ -659,6 +669,55 @@ public enum VideoAspectPreset: String, Codable, CaseIterable, Sendable, Identifi
         case .vertical1080: return 1920
         case .landscape1080, .square1080: return 1080
         case .portrait4x5: return 1350
+        case .vertical4K: return 3840
+        case .landscape4K, .square4K: return 2160
+        case .portrait4x5_4K: return 2700
+        }
+    }
+
+    /// Export quality this preset implies (4K preset -> 4K export default).
+    public var exportQuality: ExportQuality {
+        switch self {
+        case .vertical720: return .p720
+        case .vertical1080, .landscape1080, .square1080, .portrait4x5: return .p1080
+        case .vertical4K, .landscape4K, .square4K, .portrait4x5_4K: return .p4k
+        }
+    }
+}
+
+/// Export resolution tier. Scales every ExportFormat's 1080p base size:
+/// 720p = two-thirds, 1080p = base, 4K = double (even numbers, h264-safe).
+public enum ExportQuality: String, Codable, CaseIterable, Sendable, Identifiable {
+    case p720 = "720p"
+    case p1080 = "1080p"
+    case p4k = "4k"
+
+    public var id: String { rawValue }
+    public var displayName: String {
+        switch self {
+        case .p720: return "720p"
+        case .p1080: return "1080p (Full HD)"
+        case .p4k: return "4K"
+        }
+    }
+    /// Suffix appended to export file names (1080p keeps the legacy name).
+    public var fileSuffix: String { rawValue }
+    func scaled(_ base: Int) -> Int {
+        let v: Int
+        switch self {
+        case .p720: v = base * 2 / 3
+        case .p1080: v = base
+        case .p4k: v = base * 2
+        }
+        return v - (v % 2)
+    }
+    /// Accepts "720p", "1080", "4K", "2160p", "uhd" (MCP input).
+    public static func parse(_ raw: String) -> ExportQuality? {
+        switch raw.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "720", "720p", "hd": return .p720
+        case "1080", "1080p", "fullhd", "full hd", "fhd": return .p1080
+        case "4k", "2160", "2160p", "uhd": return .p4k
+        default: return nil
         }
     }
 }
@@ -681,6 +740,19 @@ public enum ExportFormat: String, Codable, CaseIterable, Sendable, Identifiable 
         }
     }
     public var fileSuffix: String { rawValue.replacingOccurrences(of: ":", with: "x") }
+    /// Dimensions at an export quality tier (base width/height = 1080p).
+    public func width(quality: ExportQuality) -> Int { quality.scaled(width) }
+    public func height(quality: ExportQuality) -> Int { quality.scaled(height) }
+    public func displayName(quality: ExportQuality) -> String {
+        let base: String
+        switch self {
+        case .landscape16x9: base = "16:9 Landscape"
+        case .vertical9x16: base = "9:16 Vertical"
+        case .square1x1: base = "1:1 Square"
+        case .portrait4x5: base = "4:5 Portrait"
+        }
+        return "\(base) \(width(quality: quality))x\(height(quality: quality))"
+    }
     public var displayName: String {
         switch self {
         case .landscape16x9: return "16:9 Landscape 1920x1080 — YouTube / LinkedIn"
@@ -708,9 +780,14 @@ public enum ExportFormat: String, Codable, CaseIterable, Sendable, Identifiable 
         default: return nil
         }
     }
+    /// Match by exact size first, then by aspect ratio, so 720p and 4K
+    /// sizes (720x1280, 2160x3840, 3840x2160, ...) map to their format.
     public static func matching(width: Int, height: Int) -> ExportFormat? {
-        allCases.first { $0.width == width && $0.height == height }
-            ?? (width == 720 && height == 1280 ? .vertical9x16 : nil)
+        if let exact = allCases.first(where: { $0.width == width && $0.height == height }) {
+            return exact
+        }
+        guard width > 0, height > 0 else { return nil }
+        return allCases.first { width * $0.height == height * $0.width }
     }
     /// Deduped, canonical order; empty input stays empty (caller validates).
     public static func normalized(_ formats: [ExportFormat]) -> [ExportFormat] {
@@ -752,6 +829,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     /// Brand end card at the end (nil = on, the previous behaviour).
     /// Off = no end-card scene, no logo/CTA outro.
     public var brandEndCardEnabled: Bool?
+    /// Export resolution tier (nil = 1080p, the previous behaviour).
+    public var exportQuality: ExportQuality?
 
     public init(
         id: String = "MainVideo",
@@ -778,7 +857,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         templateName: String? = nil,
         duration: DurationSpec? = nil,
         exportFormats: [ExportFormat]? = nil,
-        brandEndCardEnabled: Bool? = nil
+        brandEndCardEnabled: Bool? = nil,
+        exportQuality: ExportQuality? = nil
     ) {
         self.id = id
         self.width = width
@@ -805,6 +885,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.duration = duration
         self.exportFormats = exportFormats
         self.brandEndCardEnabled = brandEndCardEnabled
+        self.exportQuality = exportQuality
     }
 
     public init(from decoder: Decoder) throws {
@@ -834,6 +915,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.duration = try? c.decodeIfPresent(DurationSpec.self, forKey: .duration)
         self.exportFormats = try? c.decodeIfPresent([ExportFormat].self, forKey: .exportFormats)
         self.brandEndCardEnabled = try? c.decodeIfPresent(Bool.self, forKey: .brandEndCardEnabled)
+        self.exportQuality = try? c.decodeIfPresent(ExportQuality.self, forKey: .exportQuality)
     }
 
     /// Effective workflow state; legacy projects with audio count as synced.
@@ -852,6 +934,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         if !chosen.isEmpty { return chosen }
         return [ExportFormat.matching(width: width, height: height) ?? .vertical9x16]
     }
+    /// Export quality tier; legacy projects default to 1080p.
+    public var effectiveExportQuality: ExportQuality { exportQuality ?? .p1080 }
     public var effectiveTemplateMode: TemplateMode { templateMode ?? .template }
     /// Legacy projects (fixed seconds only) become target ±30.
     public var effectiveDuration: DurationSpec {
@@ -923,19 +1007,26 @@ public struct RemotionProject: Codable, Equatable, Sendable {
 
     /// Composition props for one export format: width/height overridden so
     /// calculateMetadata + responsive layout adapt to that format.
-    public func renderPropsData(format: ExportFormat) throws -> Data {
+    public func renderPropsData(format: ExportFormat, quality: ExportQuality = .p1080) throws -> Data {
         var copy = self
-        copy.composition.width = format.width
-        copy.composition.height = format.height
+        copy.composition.width = format.width(quality: quality)
+        copy.composition.height = format.height(quality: quality)
         copy.composition.exportFormats = [format]
+        copy.composition.exportQuality = quality
         return try JSONEncoder().encode(copy)
     }
 
-    /// "<base>-16x9.mp4" style output name for a format.
-    public static func outputFileName(base: String, format: ExportFormat) -> String {
+    /// "<base>-16x9.mp4" style output name for a format. Non-1080p tiers
+    /// add a quality suffix ("<base>-16x9-4k.mp4") so exports at different
+    /// qualities never overwrite each other; 1080p keeps the legacy name.
+    public static func outputFileName(base: String, format: ExportFormat,
+                                      quality: ExportQuality = .p1080) -> String {
         let clean = base.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: ".mp4", with: "")
-        return "\(clean.isEmpty ? "video" : clean)-\(format.fileSuffix).mp4"
+        let stem = clean.isEmpty ? "video" : clean
+        return quality == .p1080
+            ? "\(stem)-\(format.fileSuffix).mp4"
+            : "\(stem)-\(format.fileSuffix)-\(quality.fileSuffix).mp4"
     }
 
     public func sceneStartFrame(at index: Int) -> Int {

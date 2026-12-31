@@ -114,6 +114,45 @@ extension SharedCoreTests {
         XCTAssertEqual(Double(retimed.reduce(0) { $0 + $1.durationFrames }), 20.4 * 30, accuracy: 2)
     }
 
+    /// Regression (Md Real, 2026-12-31): TTS voiceover with no detectable
+    /// pause until 40s made scene 1 ~40s and squeezed the rest. Balanced
+    /// cuts must keep every scene in a sane band instead.
+    func testRetimeLateFirstPauseDoesNotMakeFirstSceneHuge() {
+        let scenes = (0..<10).map { _ in
+            SceneClip(type: .blankTitle, durationFrames: 300,
+                      transitionIn: TransitionSpec(type: .none, durationFrames: 0))
+        }
+        // First detected pause at 40s, then every 2s; 60s audio.
+        let pauses = stride(from: 40.0, through: 58.0, by: 2.0).map { $0 }
+        let retimed = SceneRetiming.retime(
+            scenes: scenes, pauseTimestampsSec: pauses,
+            audioDurationSec: 60, fps: 30)
+        let secs = retimed.map { Double($0.durationFrames) / 30 }
+        // Average is ~6s; no scene may approach the old ~40s first scene.
+        XCTAssertLessThan(secs[0], 15, "first scene must not swallow the late first pause: \(secs)")
+        for (i, sec) in secs.enumerated() {
+            XCTAssertGreaterThanOrEqual(sec, 2.5, "scene \(i) squeezed: \(secs)")
+            XCTAssertLessThanOrEqual(sec, 15.1, "scene \(i) over 2.5x average: \(secs)")
+        }
+        XCTAssertEqual(secs.reduce(0, +), 60.4, accuracy: 0.2)
+    }
+
+    func testRetimeEvenPausesStillCutOnPauses() {
+        let scenes = (0..<6).map { _ in
+            SceneClip(type: .blankTitle, durationFrames: 300,
+                      transitionIn: TransitionSpec(type: .none, durationFrames: 0))
+        }
+        // Pauses exactly every 10s in 60s audio: cuts land on them.
+        let retimed = SceneRetiming.retime(
+            scenes: scenes, pauseTimestampsSec: [10, 20, 30, 40, 50],
+            audioDurationSec: 60, fps: 30)
+        let secs = retimed.map { Double($0.durationFrames) / 30 }
+        for sec in secs.dropLast() {
+            XCTAssertEqual(sec, 10, accuracy: 0.1)
+        }
+        XCTAssertEqual(secs.last ?? 0, 10.4, accuracy: 0.1)
+    }
+
     func testSfxPlannerRules() {
         var scenes = RemotionProject.defaultSeoScenes()
         scenes[1].title = "Counter metric scene"
@@ -388,6 +427,77 @@ extension SharedCoreTests {
         XCTAssertEqual(project.composition.width, 720)
     }
 
+    // MARK: 4K presets + export quality (v2.4.0)
+    func test4KPresetsForEveryRatio() {
+        XCTAssertEqual(VideoAspectPreset.vertical4K.width, 2160)
+        XCTAssertEqual(VideoAspectPreset.vertical4K.height, 3840)
+        XCTAssertEqual(VideoAspectPreset.landscape4K.width, 3840)
+        XCTAssertEqual(VideoAspectPreset.landscape4K.height, 2160)
+        XCTAssertEqual(VideoAspectPreset.square4K.width, 2160)
+        XCTAssertEqual(VideoAspectPreset.square4K.height, 2160)
+        XCTAssertEqual(VideoAspectPreset.portrait4x5_4K.width, 2160)
+        XCTAssertEqual(VideoAspectPreset.portrait4x5_4K.height, 2700)
+        XCTAssertEqual(VideoAspectPreset(rawValue: "16:9_4k"), .landscape4K)
+        XCTAssertEqual(VideoAspectPreset.landscape4K.exportQuality, .p4k)
+        XCTAssertEqual(VideoAspectPreset.vertical720.exportQuality, .p720)
+        // Existing raw values unchanged (old projects / MCP calls).
+        XCTAssertEqual(VideoAspectPreset.vertical1080.rawValue, "9:16_1080p")
+    }
+
+    func testExportQualityScalingAndNames() {
+        XCTAssertEqual(ExportFormat.landscape16x9.width(quality: .p4k), 3840)
+        XCTAssertEqual(ExportFormat.landscape16x9.height(quality: .p4k), 2160)
+        XCTAssertEqual(ExportFormat.vertical9x16.width(quality: .p4k), 2160)
+        XCTAssertEqual(ExportFormat.vertical9x16.height(quality: .p4k), 3840)
+        XCTAssertEqual(ExportFormat.square1x1.width(quality: .p4k), 2160)
+        XCTAssertEqual(ExportFormat.portrait4x5.height(quality: .p4k), 2700)
+        XCTAssertEqual(ExportFormat.landscape16x9.width(quality: .p720), 1280)
+        XCTAssertEqual(ExportFormat.landscape16x9.height(quality: .p720), 720)
+        XCTAssertEqual(ExportFormat.vertical9x16.width(quality: .p720), 720)
+        XCTAssertEqual(ExportFormat.portrait4x5.height(quality: .p720), 900)
+        XCTAssertEqual(ExportFormat.landscape16x9.width(quality: .p1080), 1920)
+        XCTAssertEqual(RemotionProject.outputFileName(base: "my-video", format: .landscape16x9, quality: .p4k),
+                       "my-video-16x9-4k.mp4")
+        XCTAssertEqual(RemotionProject.outputFileName(base: "my-video", format: .vertical9x16, quality: .p720),
+                       "my-video-9x16-720p.mp4")
+        XCTAssertEqual(ExportQuality.parse("4K"), .p4k)
+        XCTAssertEqual(ExportQuality.parse("2160p"), .p4k)
+        XCTAssertNil(ExportQuality.parse("8k"))
+    }
+
+    func testExportFormatMatchingByRatio() {
+        XCTAssertEqual(ExportFormat.matching(width: 3840, height: 2160), .landscape16x9)
+        XCTAssertEqual(ExportFormat.matching(width: 2160, height: 3840), .vertical9x16)
+        XCTAssertEqual(ExportFormat.matching(width: 2160, height: 2160), .square1x1)
+        XCTAssertEqual(ExportFormat.matching(width: 2160, height: 2700), .portrait4x5)
+        XCTAssertEqual(ExportFormat.matching(width: 720, height: 1280), .vertical9x16)
+        XCTAssertNil(ExportFormat.matching(width: 2560, height: 1080))
+    }
+
+    func testExportQualityRoundTripAndLegacyDefault() throws {
+        var comp = CompositionSettings(width: 3840, height: 2160)
+        XCTAssertEqual(comp.effectiveExportQuality, .p1080)
+        XCTAssertEqual(comp.effectiveExportFormats, [.landscape16x9])
+        comp.exportQuality = .p4k
+        let back = try JSONDecoder().decode(CompositionSettings.self,
+                                            from: JSONEncoder().encode(comp))
+        XCTAssertEqual(back.effectiveExportQuality, .p4k)
+        let legacy = #"{"id":"MainVideo","width":1920,"height":1080}"#.data(using: .utf8)!
+        let old = try JSONDecoder().decode(CompositionSettings.self, from: legacy)
+        XCTAssertEqual(old.effectiveExportQuality, .p1080)
+    }
+
+    func testRenderProps4KDimensions() throws {
+        var project = RemotionProject(projectName: "P", scenes: RemotionProject.defaultSeoScenes())
+        project.composition.width = 1920; project.composition.height = 1080
+        let data = try project.renderPropsData(format: .landscape16x9, quality: .p4k)
+        let decoded = try JSONDecoder().decode(RemotionProject.self, from: data)
+        XCTAssertEqual(decoded.composition.width, 3840)
+        XCTAssertEqual(decoded.composition.height, 2160)
+        XCTAssertEqual(decoded.composition.effectiveExportQuality, .p4k)
+        XCTAssertEqual(project.composition.width, 1920)
+    }
+
     func testBrandEndCardOffDropsEndCardSceneFromDuration() {
         var project = RemotionProject(scenes: RemotionProject.defaultSeoScenes())
         let withCard = project.totalDurationFrames
@@ -657,6 +767,33 @@ extension SharedCoreTests {
         XCTAssertEqual(retimed[0].durationFrames, 120, accuracy: 2)
         XCTAssertEqual(retimed[1].durationFrames, 120, accuracy: 2)
         XCTAssertEqual(retimed.reduce(0) { $0 + $1.durationFrames }, 372, accuracy: 3)
+    }
+
+    /// Same failure through alignment: sentence starts clustered late
+    /// (sentence 2 starts at 40s of 60s) must not make scene 1 huge.
+    func testSentenceRetimingClusteredLateStartsStayBalanced() {
+        let starts = [0.0, 40, 42, 44, 46, 48, 50, 52, 54, 56]
+        let sentences: [AlignedSentence] = starts.enumerated().map { i, start in
+            AlignedSentence(
+                text: "Sentence \(i).", start: start, end: start + 1.8,
+                words: [AlignedWord(word: "Sentence", start: start, end: start + 0.9),
+                        AlignedWord(word: "\(i).", start: start + 0.9, end: start + 1.8)])
+        }
+        let alignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 60,
+            sentences: sentences)
+        let scenes = (0..<10).map { _ in
+            SceneClip(type: .blankTitle, title: "S",
+                      transitionIn: TransitionSpec(type: .none, durationFrames: 0))
+        }
+        let retimed = SentenceSceneRetiming.retime(scenes: scenes, alignment: alignment, fps: 30)
+        let secs = retimed.map { Double($0.durationFrames) / 30 }
+        XCTAssertLessThan(secs[0], 15, "first scene huge: \(secs)")
+        for (i, sec) in secs.enumerated() {
+            XCTAssertLessThanOrEqual(sec, 15.1, "scene \(i) over 2.5x average: \(secs)")
+            XCTAssertGreaterThanOrEqual(sec, 1.0, "scene \(i) squeezed: \(secs)")
+        }
+        XCTAssertEqual(secs.reduce(0, +), 60.4, accuracy: 0.2)
     }
 
     func testWhisperJSONParsingMergesSubwords() {

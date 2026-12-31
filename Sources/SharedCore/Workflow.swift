@@ -87,10 +87,67 @@ public struct SfxCue: Equatable, Sendable {
     }
 }
 
-/// Pure scene retiming from real audio. Boundaries come from detected speech
-/// pauses; when pauses are fewer than scenes, remaining time is split in
-/// proportion to the scenes' previous durations. The last scene ends exactly
-/// at the audio end (plus a short tail), so total video length tracks audio.
+/// Balanced cut selection shared by pause-sync and sentence-sync.
+///
+/// Bug fixed in v2.4.0 (Md Real, 2026-12-31): cuts used to be the FIRST
+/// detected pauses, greedily. TTS voiceover often has no detectable
+/// silence for a long stretch, so the first pause can land very late —
+/// scene 1 became huge and every later scene was squeezed to minimums.
+/// Now each boundary starts from its ideal position (proportional to the
+/// scenes' original durations) and snaps to the nearest candidate
+/// (pause / sentence start / word start) inside a window around that
+/// ideal. A sanity cap keeps every scene within 2.5x the average scene
+/// length; when no candidate can produce a sane cut, the ideal itself
+/// is used, so lengths stay balanced instead of collapsing.
+public enum BalancedCuts {
+    public static func cuts(
+        ideals: [Double],
+        candidates: [Double],
+        totalSec: Double,
+        minSceneSec: Double = 1.2
+    ) -> [Double] {
+        let sceneCount = ideals.count + 1
+        guard sceneCount > 1, totalSec > 0 else { return [] }
+        let average = totalSec / Double(sceneCount)
+        let maxSceneSec = max(2.5 * average, minSceneSec)
+        let snapWindow = max(0.6 * average, 2.0)
+        let sorted = candidates.sorted()
+        var cuts: [Double] = []
+        var prev = 0.0
+        for (i, ideal) in ideals.enumerated() {
+            let scenesAfter = Double(sceneCount - 1 - i)
+            // Feasible window: min length for this and later scenes, the
+            // 2.5x-average cap for this scene, and enough room that the
+            // remaining scenes can also stay under the cap.
+            var lo = max(prev + minSceneSec, totalSec - maxSceneSec * scenesAfter)
+            var hi = min(totalSec - minSceneSec * scenesAfter, prev + maxSceneSec)
+            if hi < lo { hi = lo }
+            lo = min(lo, hi)
+            let snapped = sorted
+                .filter { $0 >= lo && $0 <= hi && abs($0 - ideal) <= snapWindow }
+                .min { abs($0 - ideal) < abs($1 - ideal) }
+            let cut = snapped ?? min(max(ideal, lo), hi)
+            cuts.append(cut)
+            prev = cut
+        }
+        return cuts
+    }
+
+    /// True when any scene implied by these cuts exceeds the sanity cap.
+    public static func isUnbalanced(cuts: [Double], totalSec: Double) -> Bool {
+        let boundaries = [0.0] + cuts.sorted() + [totalSec]
+        guard boundaries.count > 2, totalSec > 0 else { return false }
+        let average = totalSec / Double(boundaries.count - 1)
+        let cap = 2.5 * average
+        return zip(boundaries, boundaries.dropFirst()).contains { $1 - $0 > cap }
+    }
+}
+
+/// Pure scene retiming from real audio. Boundaries start from ideal
+/// positions proportional to the scenes' previous durations and snap to
+/// the nearest detected pause; no scene may exceed 2.5x the average
+/// length (see BalancedCuts). The last scene ends exactly at the audio
+/// end (plus a short tail), so total video length tracks audio.
 public enum SceneRetiming {
     public static func retime(
         scenes: [SceneClip],
@@ -107,34 +164,20 @@ public enum SceneRetiming {
             out[0].durationFrames = max(30, Int(round(totalSec * Double(fps))))
             return out
         }
-        // Candidate cut points: pauses that keep every scene >= minSceneSec.
-        var cuts: [Double] = []
-        var lastCut = 0.0
-        for pause in pauseTimestampsSec.sorted() {
-            guard cuts.count < scenes.count - 1 else { break }
-            if pause - lastCut >= minSceneSec, totalSec - pause >= minSceneSec * Double(scenes.count - 1 - cuts.count) {
-                cuts.append(pause)
-                lastCut = pause
-            }
+        let weights = scenes.map { Double(max(30, $0.durationFrames)) }
+        let weightSum = weights.reduce(0, +)
+        var ideals: [Double] = []
+        var acc = 0.0
+        for i in 0..<(scenes.count - 1) {
+            acc += weights[i] / weightSum * totalSec
+            ideals.append(acc)
         }
-        // Fill missing cuts proportionally to original scene durations.
-        if cuts.count < scenes.count - 1 {
-            let weights = scenes.map { Double(max(30, $0.durationFrames)) }
-            let weightSum = weights.reduce(0, +)
-            var ideal: [Double] = []
-            var acc = 0.0
-            for i in 0..<(scenes.count - 1) {
-                acc += weights[i] / weightSum * totalSec
-                ideal.append(acc)
-            }
-            for i in cuts.count..<(scenes.count - 1) {
-                let prev = cuts.last ?? 0
-                let remainingScenes = Double(scenes.count - 1 - i)
-                let candidate = min(max(ideal[i], prev + minSceneSec), totalSec - minSceneSec * remainingScenes)
-                cuts.append(max(prev + 0.5, candidate))
-            }
-        }
-        let boundaries = [0.0] + cuts.sorted() + [totalSec]
+        let cuts = BalancedCuts.cuts(
+            ideals: ideals,
+            candidates: pauseTimestampsSec,
+            totalSec: totalSec,
+            minSceneSec: minSceneSec)
+        let boundaries = [0.0] + cuts + [totalSec]
         var out = scenes
         for i in out.indices {
             let start = boundaries[i]

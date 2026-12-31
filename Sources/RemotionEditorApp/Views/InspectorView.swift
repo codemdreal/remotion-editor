@@ -283,22 +283,50 @@ public struct InspectorView: View {
                 .toggleStyle(.checkbox)
             }
 
+            Text("EXPORT QUALITY")
+                .font(.caption2.bold())
+                .foregroundStyle(.secondary)
+            Picker("Export Quality", selection: Binding(
+                get: { viewModel.project.composition.effectiveExportQuality },
+                set: {
+                    viewModel.project.composition.exportQuality = $0
+                    viewModel.persistAndNotify(action: "Export Quality")
+                }
+            )) {
+                ForEach(ExportQuality.allCases) { quality in
+                    Text(quality.displayName).tag(quality)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
             Divider()
             Text("FORMAT PRESET")
                 .font(.caption2.bold())
                 .foregroundStyle(.secondary)
+            Text("Canvas \(viewModel.project.composition.width)x\(viewModel.project.composition.height)")
+                .font(.caption).foregroundStyle(.secondary)
 
-            HStack {
-                Button("9:16 (720p)") {
-                    viewModel.project.composition.width = 720
-                    viewModel.project.composition.height = 1280
+            // Every ratio at 1080p and 4K; picking one also sets the
+            // matching export quality default.
+            ForEach(VideoAspectPreset.allCases.filter { $0 != .vertical720 }) { preset in
+                Button(preset.displayName) {
+                    viewModel.project.composition.width = preset.width
+                    viewModel.project.composition.height = preset.height
+                    viewModel.project.composition.exportQuality = preset.exportQuality
+                    if let match = ExportFormat.matching(width: preset.width, height: preset.height) {
+                        viewModel.project.composition.exportFormats = [match]
+                    }
                     viewModel.persistAndNotify(action: "Change Resolution")
                 }
-                Button("9:16 (1080p)") {
-                    viewModel.project.composition.width = 1080
-                    viewModel.project.composition.height = 1920
-                    viewModel.persistAndNotify(action: "Change Resolution")
-                }
+                .controlSize(.small)
+            }
+            Button(VideoAspectPreset.vertical720.displayName) {
+                viewModel.project.composition.width = VideoAspectPreset.vertical720.width
+                viewModel.project.composition.height = VideoAspectPreset.vertical720.height
+                viewModel.project.composition.exportQuality = .p720
+                viewModel.project.composition.exportFormats = [.vertical9x16]
+                viewModel.persistAndNotify(action: "Change Resolution")
             }
             .controlSize(.small)
         }

@@ -29,6 +29,7 @@ public struct NewProjectSheet: View {
                      minSeconds: durationMinSeconds, maxSeconds: durationMaxSeconds)
     }
     @State private var exportFormats: Set<ExportFormat> = [.vertical9x16]
+    @State private var exportQuality: ExportQuality = .p720
     @State private var brandEndCardEnabled: Bool = true
     @State private var brandName: String = "My Brand"
     @State private var websiteUrl: String = "www.example.com"
@@ -108,11 +109,20 @@ public struct NewProjectSheet: View {
                     .onChange(of: aspectPreset) { _, newVal in
                         customWidth = newVal.width
                         customHeight = newVal.height
-                        // Default export format follows the chosen aspect.
+                        // Default export format + quality follow the preset
+                        // (a 4K preset defaults to 4K export).
                         if let match = ExportFormat.matching(width: newVal.width, height: newVal.height) {
                             exportFormats = [match]
                         }
+                        exportQuality = newVal.exportQuality
                     }
+
+                    Picker("Export Quality", selection: $exportQuality) {
+                        ForEach(ExportQuality.allCases) { quality in
+                            Text(quality.displayName).tag(quality)
+                        }
+                    }
+                    .pickerStyle(.segmented)
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Export formats (multi-format, render any combination)")
@@ -125,7 +135,7 @@ public struct NewProjectSheet: View {
                                     else { exportFormats.remove(format) }
                                 }
                             )) {
-                                Text(format.displayName).font(.caption)
+                                Text(format.displayName(quality: exportQuality)).font(.caption)
                             }
                             .toggleStyle(.checkbox)
                         }
@@ -532,7 +542,8 @@ public struct NewProjectSheet: View {
                 sampleFileURL: fromSample ? sampleFileURL : nil,
                 duration: durationSpec,
                 exportFormats: Array(exportFormats),
-                brandEndCardEnabled: brandEndCardEnabled
+                brandEndCardEnabled: brandEndCardEnabled,
+                exportQuality: exportQuality
             )
             if openInAntigravityAfterCreate {
                 viewModel.openInAntigravityIDE()

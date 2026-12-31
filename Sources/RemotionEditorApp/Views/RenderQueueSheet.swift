@@ -9,6 +9,7 @@ public struct RenderQueueSheet: View {
     @State private var templateName: String = ""
     @State private var savedTemplateDone: Bool = false
     @State private var selectedFormats: Set<ExportFormat> = []
+    @State private var selectedQuality: ExportQuality = .p1080
     @State private var baseName: String = ""
 
     private var isRendering: Bool { viewModel.renderProgress.isRendering }
@@ -34,6 +35,21 @@ public struct RenderQueueSheet: View {
             if !isRendering && !hasResult {
                 // Format selection (defaults = project export formats)
                 VStack(alignment: .leading, spacing: 10) {
+                    Text("EXPORT QUALITY")
+                        .font(.caption2.bold())
+                        .foregroundStyle(.secondary)
+                    Picker("Quality", selection: $selectedQuality) {
+                        ForEach(ExportQuality.allCases) { quality in
+                            Text(quality.displayName).tag(quality)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    if selectedQuality == .p4k {
+                        Text("4K renders at double size (e.g. 3840x2160) — roughly 4x the render time and memory of 1080p.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+
                     Text("EXPORT FORMATS")
                         .font(.caption2.bold())
                         .foregroundStyle(.secondary)
@@ -46,8 +62,8 @@ public struct RenderQueueSheet: View {
                             }
                         )) {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(format.displayName)
-                                Text(RemotionProject.outputFileName(base: baseName, format: format))
+                                Text(format.displayName(quality: selectedQuality))
+                                Text(RemotionProject.outputFileName(base: baseName, format: format, quality: selectedQuality))
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                             }
@@ -84,7 +100,8 @@ public struct RenderQueueSheet: View {
                         Button {
                             viewModel.startRenderQueue(
                                 formats: Array(selectedFormats),
-                                baseName: baseName)
+                                baseName: baseName,
+                                quality: selectedQuality)
                         } label: {
                             Label("Export \(selectedFormats.count) Format(s)",
                                   systemImage: "square.and.arrow.up")
@@ -195,6 +212,7 @@ public struct RenderQueueSheet: View {
             }
             if selectedFormats.isEmpty {
                 selectedFormats = Set(viewModel.project.composition.effectiveExportFormats)
+                selectedQuality = viewModel.project.composition.effectiveExportQuality
             }
             if baseName.isEmpty {
                 baseName = viewModel.project.projectName

@@ -48,7 +48,7 @@ final class MCPHandler {
                 "capabilities": .object(["tools": .object([:])]),
                 "serverInfo": .object([
                     "name": .string("remotion-editor-mcp"),
-                    "version": .string("1.4.0")
+                    "version": .string("1.5.0")
                 ])
             ])
             return RPCResponse(id: req.id, result: res, error: nil)
@@ -166,6 +166,15 @@ final class MCPHandler {
                     }
                 }
                 let brandEndCardEnabled = args["brandEndCardEnabled"]?.boolValue ?? true
+                let exportQuality: ExportQuality
+                if let rawQuality = args["exportQuality"]?.stringValue {
+                    guard let parsed = ExportQuality.parse(rawQuality) else {
+                        return textResult("Invalid exportQuality '\(rawQuality)'. Use 720p, 1080p or 4k.", isError: true)
+                    }
+                    exportQuality = parsed
+                } else {
+                    exportQuality = preset.exportQuality
+                }
                 let userScript = args["userScript"]?.stringValue ?? ""
 
                 var langAllocs: [LanguageAllocation] = []
@@ -212,12 +221,13 @@ final class MCPHandler {
                     sampleFileURL: samplePath.map { URL(fileURLWithPath: $0) },
                     duration: durationSpec,
                     exportFormats: exportFormats,
-                    brandEndCardEnabled: brandEndCardEnabled
+                    brandEndCardEnabled: brandEndCardEnabled,
+                    exportQuality: exportQuality
                 )
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")) (responsive layout, per-format safe zones in AGENTS.md). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "OFF — no brand/logo/CTA outro"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")) at \(proj.composition.effectiveExportQuality.displayName) (responsive layout, per-format safe zones in AGENTS.md). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "OFF — no brand/logo/CTA outro"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -240,7 +250,7 @@ final class MCPHandler {
                 let sceneLines = proj.scenes.enumerated().map {
                     "scene[\($0.offset)] id=\($0.element.id) type=\($0.element.type.rawValue) title=\"\($0.element.title)\" frames=\($0.element.durationFrames)"
                 }.joined(separator: "\n")
-                var stateText = "duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none") scenes=\(proj.scenes.count) totalFrames=\(proj.totalDurationFrames)\n" + sceneLines
+                var stateText = "duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] exportQuality=\(proj.composition.effectiveExportQuality.rawValue) brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none") scenes=\(proj.scenes.count) totalFrames=\(proj.totalDurationFrames)\n" + sceneLines
                 if args["full"]?.boolValue == true,
                    let data = try? JSONEncoder().encode(proj),
                    let jsonStr = String(data: data, encoding: .utf8) {
@@ -259,6 +269,12 @@ final class MCPHandler {
                 if let v = args["headlineTag"]?.stringValue { proj.composition.headlineTag = v }
                 if let v = args["logoPath"]?.stringValue { proj.composition.logoPath = v.isEmpty ? nil : v }
                 if let v = args["brandEndCardEnabled"]?.boolValue { proj.composition.brandEndCardEnabled = v }
+                if let rawQuality = args["exportQuality"]?.stringValue {
+                    guard let parsed = ExportQuality.parse(rawQuality) else {
+                        return textResult("Invalid exportQuality '\(rawQuality)'. Use 720p, 1080p or 4k.", isError: true)
+                    }
+                    proj.composition.exportQuality = parsed
+                }
                 if let rawFormats = args["exportFormats"]?.arrayValue {
                     var parsed: [ExportFormat] = []
                     for raw in rawFormats.compactMap({ $0.stringValue }) {
@@ -695,7 +711,17 @@ final class MCPHandler {
                 if let v = args["brandEndCardEnabled"]?.boolValue {
                     proj.composition.brandEndCardEnabled = v
                 }
+                let quality: ExportQuality
+                if let rawQuality = args["quality"]?.stringValue ?? args["exportQuality"]?.stringValue {
+                    guard let parsed = ExportQuality.parse(rawQuality) else {
+                        return textResult("Invalid quality '\(rawQuality)'. Use 720p, 1080p or 4k.", isError: true)
+                    }
+                    quality = parsed
+                } else {
+                    quality = proj.composition.effectiveExportQuality
+                }
                 proj.composition.exportFormats = formats
+                proj.composition.exportQuality = quality
                 proj.composition.flowState = .rendering
                 try store.save(proj, to: url)
                 let codec = args["codec"]?.stringValue ?? "h264"
@@ -705,17 +731,18 @@ final class MCPHandler {
                 do {
                     for format in formats {
                         let target = formats.count == 1 && baseName.hasSuffix("-\(format.fileSuffix)")
+                            && quality == .p1080
                             ? outURL
                             : outURL.deletingLastPathComponent().appendingPathComponent(
-                                RemotionProject.outputFileName(base: baseName, format: format))
+                                RemotionProject.outputFileName(base: baseName, format: format, quality: quality))
                         let rendered = try await renderManager.render(
                             projectDirectory: url,
                             compositionId: proj.composition.id,
                             outputURL: target,
                             codec: codec,
-                            propsData: try proj.renderPropsData(format: format),
-                            width: format.width,
-                            height: format.height,
+                            propsData: try proj.renderPropsData(format: format, quality: quality),
+                            width: format.width(quality: quality),
+                            height: format.height(quality: quality),
                             totalFrames: proj.totalDurationFrames,
                             onProgress: { _ in }
                         )
@@ -729,7 +756,7 @@ final class MCPHandler {
                 proj.composition.flowState = .done
                 try? store.save(proj, to: url)
                 await notifyGUIReload()
-                return textResult("Rendered \(renderedPaths.count) format(s) successfully: \(renderedPaths.joined(separator: ", ")) (\(proj.totalDurationFrames) frames each, brand end card \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "off")). State: done.")
+                return textResult("Rendered \(renderedPaths.count) format(s) at \(quality.displayName) successfully: \(renderedPaths.joined(separator: ", ")) (\(proj.totalDurationFrames) frames each, brand end card \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "off")). State: done.")
 
             default:
                 return textResult("Unknown tool: \(name)", isError: true)
@@ -777,7 +804,8 @@ final class MCPHandler {
                 "templateMode": .object(["type": .string("string"), "description": .string("Alias of mode")]),
                 "templateKind": .object(["type": .string("string"), "description": .string("blank or seo_promo; only in template mode, optional")]),
                 "samplePath": .object(["type": .string("string"), "description": .string("Optional path to sample video file, copied into sample/ at creation (fromSample mode)")]),
-                "aspectPreset": .object(["type": .string("string")]),
+                "aspectPreset": .object(["type": .string("string"), "description": .string("9:16_720p | 9:16_1080p | 16:9_1080p | 1:1_1080p | 4:5_1080p | 9:16_4k (2160x3840) | 16:9_4k (3840x2160) | 1:1_4k (2160x2160) | 4:5_4k (2160x2700). Default 9:16_720p")]),
+                "exportQuality": .object(["type": .string("string"), "description": .string("720p | 1080p | 4k. Omitted = follows aspectPreset (4K preset exports 4K)")]),
                 "width": .object(["type": .string("number")]),
                 "height": .object(["type": .string("number")]),
                 "fps": .object(["type": .string("number")]),
@@ -795,7 +823,7 @@ final class MCPHandler {
                 "scriptNotes": .object(["type": .string("string"), "description": .string("Optional angle/notes for the generated script")]),
                 "scriptSource": .object(["type": .string("string"), "description": .string("user = user provides script, ai = generate with timestamps")]),
                 "sfxEnabled": .object(["type": .string("boolean")]),
-                "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5; scenes responsive")]),
+                "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5; scenes responsive. Size comes from exportQuality")]),
                 "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand/logo/CTA end card at the end (default true). False = no end card, ends on last content scene")]),
                 "userScript": .object(["type": .string("string")]),
                 "languages": .object(["type": .string("array")])
@@ -822,6 +850,7 @@ final class MCPHandler {
                 "durationMinSeconds": .object(["type": .string("number")]),
                 "durationMaxSeconds": .object(["type": .string("number")]),
                 "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5")]),
+                "exportQuality": .object(["type": .string("string"), "description": .string("720p | 1080p | 4k")]),
                 "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand end card on/off")])
             ]),
             tool("add_scene", "Append a new scene clip to the timeline.", [
@@ -915,11 +944,12 @@ final class MCPHandler {
             tool("seek_preview", "Seek the live Mac app preview playhead to a specific frame.", [
                 "frame": .object(["type": .string("number")])
             ], ["frame"]),
-            tool("render_video", "Render to MP4, multi-format: formats renders each sequentially to <outputPath base>-16x9.mp4 / -9x16.mp4 / -1x1.mp4 / -4x5.mp4 with per-format width/height props. Refused unless state is audioSynced/done (audio-first flow).", [
+            tool("render_video", "Render to MP4, multi-format: formats renders each sequentially to <outputPath base>-16x9.mp4 / -9x16.mp4 / -1x1.mp4 / -4x5.mp4 with per-format width/height props. quality 720p/1080p/4k scales every format (4K = double size, files get -4k suffix; omitted = project export quality). Refused unless state is audioSynced/done (audio-first flow).", [
                 "projectPath": .object(["type": .string("string")]),
                 "outputPath": .object(["type": .string("string"), "description": .string("Base output path; per-format suffix is added")]),
                 "codec": .object(["type": .string("string")]),
                 "formats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5. Omitted = project export formats")]),
+                "quality": .object(["type": .string("string"), "description": .string("720p | 1080p | 4k. Omitted = project export quality")]),
                 "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Override brand end card for this render")])
             ], ["outputPath"])
         ])
