@@ -46,6 +46,9 @@ public final class EditorViewModel: ObservableObject {
     @Published public var timedScript: String = ""
     /// ElevenLabs version: plain text + [expression] tags, no timestamps.
     @Published public var expressionScript: String = ""
+    /// Visual script / storyboard (v2.5.0): draft before audio, bound to
+    /// real sentence times after alignment.
+    @Published public var visualScript: String = ""
     @Published public var scriptDirty: Bool = false
     @Published public var showScriptEditor: Bool = false
     @Published public private(set) var canUndo: Bool = false
@@ -339,6 +342,7 @@ public final class EditorViewModel: ObservableObject {
         cleanScript = scripts.clean
         timedScript = scripts.timed
         expressionScript = scripts.expression
+        visualScript = scripts.visual
         scriptDirty = false
     }
 
@@ -356,13 +360,41 @@ public final class EditorViewModel: ObservableObject {
             projectRevision += 1
             saveStatus = .saved(at: Date(), autosave: false)
             recordUndoChange(label: "Edit Script")
+            let estimate = ScriptDurationEstimate.estimate(cleanScript: cleanScript)
+                .label(targetSeconds: project.composition.effectiveDuration.planningSeconds)
             statusMessage = needsResync
-                ? "Script saved. Audio no longer matches — drop new audio in audio/ to re-sync."
-                : result.expressionPreserved
-                    ? "Script saved. Your hand-edited ElevenLabs expression version was kept as-is."
-                    : "Script saved (timestamps + ElevenLabs expression regenerated)"
+                ? "Script saved. Audio no longer matches — drop new audio in audio/ to re-sync. \(estimate)"
+                : result.expressionPreserved || result.storyboardPreserved
+                    ? "Script saved. Hand-edited expression/storyboard kept as-is. \(estimate)"
+                    : "Script saved (timestamps, expression + storyboard draft regenerated). \(estimate)"
         } catch {
             statusMessage = "Script save failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Final-script step (v2.5.0): paste the exact ElevenLabs text used
+    /// for the audio. Tags are stripped to regenerate the clean script;
+    /// tag-only edits leave words (and alignment) unchanged.
+    public func applyFinalScript(_ finalText: String) {
+        guard let root = projectRootDirectory else { return }
+        do {
+            let result = try store.applyFinalScript(finalText: finalText, rootURL: root)
+            if let dir = projectDirectory, let reloaded = try? store.load(from: dir) {
+                project = reloaded
+            }
+            loadScriptsFromDisk()
+            projectRevision += 1
+            saveStatus = .saved(at: Date(), autosave: false)
+            recordUndoChange(label: "Apply Final Script")
+            let estimate = result.estimate.label(
+                targetSeconds: project.composition.effectiveDuration.planningSeconds)
+            statusMessage = !result.wordsChanged
+                ? "Final script applied — only expression tags changed, words are identical, so alignment is unaffected. \(estimate)"
+                : result.needsResync
+                    ? "Final script applied — spoken words changed, clean script regenerated and storyboard marked for re-binding. Press Sync Now to re-align to the audio. \(estimate)"
+                    : "Final script applied — spoken words changed, clean script regenerated; storyboard will bind to the new sentences after audio sync. \(estimate)"
+        } catch {
+            statusMessage = "Final script failed: \(error.localizedDescription)"
         }
     }
 
@@ -382,6 +414,36 @@ public final class EditorViewModel: ObservableObject {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(expressionScript, forType: .string)
         statusMessage = "ElevenLabs expression script copied — paste it into ElevenLabs, then drop the audio in audio/"
+    }
+
+    public func copyVisualScript() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(visualScript, forType: .string)
+        statusMessage = "Visual storyboard copied"
+    }
+
+    /// Script-stage spoken-duration estimate vs target (information only;
+    /// never blocks or trims — audio decides the final length).
+    public var scriptDurationEstimateLabel: String {
+        ScriptDurationEstimate.estimate(cleanScript: cleanScript)
+            .label(targetSeconds: project.composition.effectiveDuration.planningSeconds)
+    }
+
+    /// Voiceover duration in seconds from the synced track, if any.
+    public var voiceoverDurationSec: Double? {
+        guard let track = project.audioTracks.first(where: { $0.kind == .voiceover }),
+              track.durationFrames > 0 else { return nil }
+        return Double(track.durationFrames) / Double(max(1, project.composition.fps))
+    }
+
+    /// Approximate scene count from the real audio + mismatch note.
+    /// Existing scenes are never deleted to hit the suggestion.
+    public var scenePlanNote: String? {
+        guard let duration = voiceoverDurationSec else { return nil }
+        return SceneCountSuggestion.note(
+            audioDurationSec: duration,
+            targetSceneSec: project.composition.effectiveTargetSceneSeconds,
+            existingScenes: project.scenes.count)
     }
 
     public func copyAudioFolderPath() {
@@ -449,7 +511,14 @@ public final class EditorViewModel: ObservableObject {
                 self.saveStatus = .saved(at: Date(), autosave: true)
                 self.webReloadTick += 1
                 self.alignmentProgress = .done(sentences: alignment.sentences.count)
+                self.loadScriptsFromDisk()
+                let plan = SceneCountSuggestion.note(
+                    audioDurationSec: alignment.durationSeconds,
+                    targetSceneSec: self.project.composition.effectiveTargetSceneSeconds,
+                    existingScenes: self.project.scenes.count)
                 self.statusMessage = self.alignmentProgress.label
+                    + " Storyboard bound to sentence times. " + plan
+                    + (alignment.matchQualityWarning.map { " " + $0 } ?? "")
             } catch {
                 let message = (error as? LocalizedError)?.errorDescription
                     ?? error.localizedDescription
@@ -806,6 +875,7 @@ public final class EditorViewModel: ObservableObject {
                 let scripts = store.readScripts(rootURL: root)
                 timedScript = scripts.timed
                 expressionScript = scripts.expression
+                visualScript = scripts.visual
             }
             scriptDirty = false
         }

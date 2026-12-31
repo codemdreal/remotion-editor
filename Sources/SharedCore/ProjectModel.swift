@@ -831,6 +831,9 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     public var brandEndCardEnabled: Bool?
     /// Export resolution tier (nil = 1080p, the previous behaviour).
     public var exportQuality: ExportQuality?
+    /// Target seconds per scene for the audio-derived scene-count
+    /// suggestion (v2.5.0; nil = ~6s default). Approximate, never forced.
+    public var targetSceneSeconds: Double?
 
     public init(
         id: String = "MainVideo",
@@ -858,7 +861,8 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         duration: DurationSpec? = nil,
         exportFormats: [ExportFormat]? = nil,
         brandEndCardEnabled: Bool? = nil,
-        exportQuality: ExportQuality? = nil
+        exportQuality: ExportQuality? = nil,
+        targetSceneSeconds: Double? = nil
     ) {
         self.id = id
         self.width = width
@@ -886,6 +890,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.exportFormats = exportFormats
         self.brandEndCardEnabled = brandEndCardEnabled
         self.exportQuality = exportQuality
+        self.targetSceneSeconds = targetSceneSeconds
     }
 
     public init(from decoder: Decoder) throws {
@@ -916,6 +921,7 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
         self.exportFormats = try? c.decodeIfPresent([ExportFormat].self, forKey: .exportFormats)
         self.brandEndCardEnabled = try? c.decodeIfPresent(Bool.self, forKey: .brandEndCardEnabled)
         self.exportQuality = try? c.decodeIfPresent(ExportQuality.self, forKey: .exportQuality)
+        self.targetSceneSeconds = try? c.decodeIfPresent(Double.self, forKey: .targetSceneSeconds)
     }
 
     /// Effective workflow state; legacy projects with audio count as synced.
@@ -936,6 +942,10 @@ public struct CompositionSettings: Codable, Equatable, Sendable {
     }
     /// Export quality tier; legacy projects default to 1080p.
     public var effectiveExportQuality: ExportQuality { exportQuality ?? .p1080 }
+    /// Target scene length for scene-count suggestions; legacy = ~6s.
+    public var effectiveTargetSceneSeconds: Double {
+        min(max(targetSceneSeconds ?? SceneCountSuggestion.defaultTargetSceneSec, 2), 20)
+    }
     public var effectiveTemplateMode: TemplateMode { templateMode ?? .template }
     /// Legacy projects (fixed seconds only) become target ±30.
     public var effectiveDuration: DurationSpec {

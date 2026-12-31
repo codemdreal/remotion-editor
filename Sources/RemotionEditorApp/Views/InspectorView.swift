@@ -301,6 +301,34 @@ public struct InspectorView: View {
             .labelsHidden()
 
             Divider()
+            Text("SCENE PLAN (AUDIO-FIRST)")
+                .font(.caption2.bold())
+                .foregroundStyle(.secondary)
+            Text("Target scene length")
+                .font(.caption.bold())
+            Picker("Target Scene Length", selection: Binding(
+                get: { viewModel.project.composition.effectiveTargetSceneSeconds },
+                set: {
+                    viewModel.project.composition.targetSceneSeconds = $0
+                    viewModel.persistAndNotify(action: "Target Scene Length")
+                }
+            )) {
+                Text("4s").tag(4.0)
+                Text("6s").tag(6.0)
+                Text("8s").tag(8.0)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            if let note = viewModel.scenePlanNote {
+                Label(note, systemImage: "film.stack")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Scene count is suggested from the real audio duration after sync (approximate, never forced). Audio is never cut or shortened.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Divider()
             Text("FORMAT PRESET")
                 .font(.caption2.bold())
                 .foregroundStyle(.secondary)

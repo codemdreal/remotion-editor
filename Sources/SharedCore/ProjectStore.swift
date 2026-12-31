@@ -278,7 +278,8 @@ public final class ProjectStore {
         duration: DurationSpec? = nil,
         exportFormats: [ExportFormat] = [],
         brandEndCardEnabled: Bool = true,
-        exportQuality: ExportQuality = .p1080
+        exportQuality: ExportQuality = .p1080,
+        targetSceneSeconds: Double = SceneCountSuggestion.defaultTargetSceneSec
     ) throws -> RemotionProject {
         let resolvedSourceForValidation = scriptSource ?? (autoWriteScript ? .aiGenerated : .userProvided)
         if let topicError = CompositionSettings.topicValidationError(source: resolvedSourceForValidation, topic: scriptTopic) {
@@ -379,6 +380,7 @@ public final class ProjectStore {
             : ExportFormat.normalized(exportFormats)
         project.composition.brandEndCardEnabled = brandEndCardEnabled
         project.composition.exportQuality = exportQuality
+        project.composition.targetSceneSeconds = targetSceneSeconds
         // Script stage only: no video timing is final until real audio arrives.
         let hasScript = resolvedScriptSource == .aiGenerated
             || !userScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -400,8 +402,11 @@ public final class ProjectStore {
         ProjectAssets.syncAssetsToPublic(rootURL: rootURL, codesURL: codesURL)
         try save(project, to: codesURL)
 
-        // Three voiceover script files: timestamped, plain, and the
-        // ElevenLabs expression version ([tags], no timestamps).
+        // Four script files: timestamped, plain, the ElevenLabs
+        // expression version ([tags], no timestamps), and the visual
+        // script / storyboard (draft until audio binds it, v2.5.0).
+        let visualScriptPath = scriptsURL.appendingPathComponent(Storyboard.fileName)
+        var cleanForStoryboard = ""
         let timedScriptPath = scriptsURL.appendingPathComponent("voiceover-script-with-timestamps.txt")
         let cleanScriptPath = scriptsURL.appendingPathComponent("voiceover-script-clean.txt")
         let expressionScriptPath = scriptsURL.appendingPathComponent("voiceover-script-expression-elevenlabs.txt")
@@ -420,6 +425,7 @@ public final class ProjectStore {
             try generated.withTimestamps.write(to: timedScriptPath, atomically: true, encoding: .utf8)
             try generated.cleanWithoutTimestamps.write(to: cleanScriptPath, atomically: true, encoding: .utf8)
             try generated.expressionForElevenLabs.write(to: expressionScriptPath, atomically: true, encoding: .utf8)
+            cleanForStoryboard = generated.cleanWithoutTimestamps
         } else {
             let clean = userScript.trimmingCharacters(in: .whitespacesAndNewlines)
             let beats = ScriptBeats.beats(fromCleanScript: clean)
@@ -428,7 +434,11 @@ public final class ProjectStore {
                 .write(to: timedScriptPath, atomically: true, encoding: .utf8)
             try ScriptExpression.expressionScript(fromCleanScript: clean)
                 .write(to: expressionScriptPath, atomically: true, encoding: .utf8)
+            cleanForStoryboard = clean
         }
+        try Storyboard.draft(projectName: projectName, cleanScript: cleanForStoryboard,
+                             targetSceneSec: project.composition.effectiveTargetSceneSeconds)
+            .write(to: visualScriptPath, atomically: true, encoding: .utf8)
 
         let langSummary = activeLangs.map { "\($0.displayLabel): \($0.ratioPercent)%" }.joined(separator: ", ")
 
@@ -462,6 +472,7 @@ public final class ProjectStore {
         - **Brand End Card**: \(brandEndCardEnabled ? "On — brand/logo/CTA end card at the end" : "Off — NO brand end card, no logo/CTA outro")
         - **Start Mode**: \(fromSample ? "From my sample video (no template) — AI analyses `sample/` and builds scenes from scratch in that style" : "Template: \(sourceTemplate.lastPathComponent)")
         - **State**: \(project.composition.effectiveFlowState.displayName) — audio is the master clock
+        - **Scripts**: `scripts/` holds FOUR files — timestamped, plain (clean), ElevenLabs expression, and `visual-script-storyboard.txt` (draft before audio; bound to real sentence times after sync). Audio is the truth: never cut/shorten it; scene count is approximate, derived from the real audio (~\(Int(project.composition.effectiveTargetSceneSeconds.rounded()))s/scene).
         - **Brand**: \(project.composition.brandName) (\(project.composition.websiteUrl))
 
         Agent workflow, folder rules and token-economy rules live in `AGENTS.md` (single source — not duplicated here).
@@ -515,6 +526,7 @@ public final class ProjectStore {
           1. Write **`\(timedScriptPath.path)`** WITH `[MM:SS - MM:SS]` timestamps as a planning guide for the duration **\(effectiveDuration.displayLabel)** and scene cuts. \(effectiveDuration.agentInstruction)
           2. Write **`\(cleanScriptPath.path)`** WITHOUT timestamps, labels, or stage directions (pure spoken text ready for external TTS/voiceover generation).
           3. Write **`\(expressionScriptPath.path)`** — the ElevenLabs version: the SAME plain spoken text with expression audio tags in square brackets before the sentence/phrase they colour, e.g. `[excited]`, `[curious]`, `[serious]`, `[sighs]`, `[whispers]`, `[laughs]`, `[confident]`, `[enthusiastic]`, `[warm]`, `[pause]`. NO timestamps in this file, ever. One or two tags per beat, matched to the emotion of that line; do not tag every sentence.
+          4. Write **`\(visualScriptPath.path)`** — the VISUAL SCRIPT / storyboard, with the other three scripts, BEFORE audio. One `## Scene N — Sentences a-b` entry per approximate scene (1-based clean-script sentence numbers, whole sentences only): `- Sentences:`, `- Time: draft (bound to real audio after sync)`, `- On screen:` what the viewer sees, `- Big text:` large on-screen words (or none), `- Animation:` motion/reveal/camera, `- Asset:` none or the exact `assets/<file>` to use, `- Transition:`, `- Voice:` the quoted sentences. Scene count is APPROXIMATE (estimated duration / ~\(Int(project.composition.effectiveTargetSceneSeconds.rounded()))s per scene) — add or merge scenes as the visuals need, never force an exact count. This is a DRAFT: after audio sync + alignment the app rewrites the header to FINAL and binds every entry to real sentence times in place, preserving your visual descriptions.
 
         ## Project Information
         - **Project Name**: \(projectName)
@@ -541,7 +553,7 @@ public final class ProjectStore {
         ## Audio-First Flow (MANDATORY ORDER)
         Audio is the master clock. Never build final scene timing or render before real audio is synced — that is what breaks audio/video sync.
         1. **Script**: source = \(resolvedScriptSource.displayName). The script in `scripts/` is editable by the user in the app; respect their edited version, never overwrite it silently.
-        2. **Audio**: the user drops the finished voiceover into `\(audioURL.path)` (`voiceover.mp3`/`.wav`). Check with the `check_audio` MCP tool; `wait_for_audio` blocks until it appears and syncs.
+        2. **Audio**: if the user edited words/tags inside ElevenLabs, they paste the FINAL text back (app: Script > Paste final ElevenLabs text; MCP `set_script` version=final) so the clean script matches what was spoken — tag-only edits do not affect alignment. The user drops the finished voiceover into `\(audioURL.path)` (`voiceover.mp3`/`.wav`). Check with the `check_audio` MCP tool; `wait_for_audio` blocks until it appears and syncs.
         3. **Sync + Align**: the app aligns the voice to the script with Whisper and writes `alignment.json` in the project root (copy in `audio/`). If the script is edited after sync, state returns to waiting-for-audio and re-sync + re-align are required.
 
         ## Voice Alignment (MANDATORY when building scenes)
@@ -550,6 +562,7 @@ public final class ProjectStore {
         - Word-by-word times (inner animation: kinetic reveals, counters, highlights on the spoken word): fetch ONLY the sentence you are animating via `get_alignment` level=words, sentenceIndex=N.
         - The script text is the truth (Whisper timings force-aligned onto it); if audio and script disagree, follow the alignment.
         - If no alignment exists, call `align_audio` MCP tool; if that fails, fall back to speech pauses and say so.
+        - **Build scenes from the FINAL storyboard** (`scripts/visual-script-storyboard.txt`, or `get_script` version=visual): each entry is bound to real sentence times. Audio is the truth — if the voiceover came out much longer than the target (e.g. 90s asked, ~3 minutes delivered), NEVER cut or shorten the audio; the scene count follows the audio (approximate, ~\(Int(project.composition.effectiveTargetSceneSeconds.rounded()))s/scene), so split storyboard entries / add scenes instead of stretching a few scenes thin. A scene longer than ~10s needs an added sub-visual so the screen never sits still.
         4. **SFX**: \(sfxEnabled ? "enabled — Whoosh at one-third volume on scene changes, Tick on counters, Sting on the end card. NEVER Pop/Pop Strong." : "disabled for this project — add no SFX.")
         5. **Render**: only when project state is `audioSynced`/`done`. `render_video` refuses earlier states.
 
@@ -604,13 +617,18 @@ public final class ProjectStore {
         var project = try load(from: resolved.codesURL)
         let fps = max(1, project.composition.fps)
         if project.scenes.isEmpty {
-            project.scenes = alignment.sentences.map { sentence in
+            // No scenes yet: create approximately the audio-derived count
+            // (duration / target scene length), grouping whole sentences.
+            // Existing/agent-built scenes are never deleted to hit a count.
+            let suggested = SceneCountSuggestion.suggestedCount(
+                audioDurationSec: alignment.durationSeconds,
+                targetSceneSec: project.composition.effectiveTargetSceneSeconds)
+            let weights = alignment.sentences.map { max(0.1, $0.end - $0.start) }
+            let groups = SceneCountSuggestion.sentenceGroups(weights: weights, count: suggested)
+            project.scenes = groups.enumerated().map { i, group in
                 SceneClip(type: .blankTitle,
-                          title: String(sentence.text.prefix(48)),
-                          transitionIn: TransitionSpec())
-            }
-            if !project.scenes.isEmpty {
-                project.scenes[0].transitionIn = TransitionSpec(type: .none, durationFrames: 0)
+                          title: String(alignment.sentences[group.start].text.prefix(48)),
+                          transitionIn: i == 0 ? TransitionSpec(type: .none, durationFrames: 0) : TransitionSpec())
             }
         }
         project.scenes = SentenceSceneRetiming.retime(
@@ -644,6 +662,18 @@ public final class ProjectStore {
         if let summaryData = try? encoder.encode(alignment.summary) {
             try? summaryData.write(to: alignmentSummaryURL(rootURL: resolved.rootURL), options: .atomic)
         }
+        // Bind the visual storyboard to real sentence times in place,
+        // preserving the agent's visual descriptions (v2.5.0). A missing
+        // storyboard (older project) is generated bound from alignment.
+        let visualURL = visualScriptURL(rootURL: resolved.rootURL)
+        try? FileManager.default.createDirectory(
+            at: scriptsDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
+        let existingStoryboard = (try? String(contentsOf: visualURL, encoding: .utf8)) ?? ""
+        let bound = Storyboard.boundToAlignment(
+            storyboard: existingStoryboard, alignment: alignment,
+            projectName: project.projectName,
+            targetSceneSec: project.composition.effectiveTargetSceneSeconds)
+        try? bound.write(to: visualURL, atomically: true, encoding: .utf8)
         ensureAlignmentInstruction(rootURL: resolved.rootURL)
         try save(project, to: resolved.codesURL)
         return project
@@ -668,6 +698,15 @@ public final class ProjectStore {
             text += "\n\n" + Self.tokenEconomySection + "\n"
             changed = true
         }
+        // v2.5.0 migration: visual storyboard + audio-is-truth rules.
+        if !text.contains("visual-script-storyboard") {
+            text += """
+
+            ## Visual Script / Storyboard + Audio Is the Truth (v2.5.0)
+            `scripts/` holds FOUR files: timestamped, plain (clean), ElevenLabs expression, and `visual-script-storyboard.txt`. Write/update the storyboard WITH the other three scripts, before audio: one `## Scene N — Sentences a-b` entry per approximate scene (1-based clean-script sentences, whole sentences only) with On screen / Big text / Animation / Asset / Transition / Voice lines. Scene count is APPROXIMATE, derived from the real audio after sync (~6s/scene unless the project sets otherwise) — never force an exact count, and NEVER cut or shorten the voiceover to hit a duration target (90s asked, ~3 minutes delivered is normal for expression audio). After alignment the app binds each storyboard entry to real sentence times (FINAL); build scenes from that + `get_alignment`, cuts only on sentence boundaries, and give any scene over ~10s an added sub-visual so the screen never sits still.
+            """
+            changed = true
+        }
         // v2.2.0 migration: scaffold .gitignore for existing projects.
         let gitignoreURL = rootURL.appendingPathComponent(".gitignore")
         if !FileManager.default.fileExists(atPath: gitignoreURL.path) {
@@ -688,7 +727,11 @@ public final class ProjectStore {
         scriptsDirectory(rootURL: rootURL).appendingPathComponent("voiceover-script-expression-elevenlabs.txt")
     }
 
-    public func readScripts(rootURL: URL) -> (timed: String, clean: String, expression: String) {
+    public func visualScriptURL(rootURL: URL) -> URL {
+        scriptsDirectory(rootURL: rootURL).appendingPathComponent(Storyboard.fileName)
+    }
+
+    public func readScripts(rootURL: URL) -> (timed: String, clean: String, expression: String, visual: String) {
         let timed = (try? String(contentsOf: timedScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
         let clean = (try? String(contentsOf: cleanScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
         var expression = (try? String(contentsOf: expressionScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
@@ -696,7 +739,21 @@ public final class ProjectStore {
         if expression.isEmpty, !clean.isEmpty {
             expression = ScriptExpression.expressionScript(fromCleanScript: clean)
         }
-        return (timed, clean, expression)
+        var visual = (try? String(contentsOf: visualScriptURL(rootURL: rootURL), encoding: .utf8)) ?? ""
+        // Older projects have no storyboard yet: derive a draft on the fly
+        // (written to disk on create / script save / alignment binding).
+        if visual.isEmpty, !clean.isEmpty {
+            visual = Storyboard.draft(projectName: "Video", cleanScript: clean)
+        }
+        return (timed, clean, expression, visual)
+    }
+
+    /// Save a hand/agent-written visual storyboard as-is.
+    public func saveVisualScript(_ visual: String, rootURL: URL) throws {
+        let resolved = resolveDirectories(from: rootURL)
+        try FileManager.default.createDirectory(at: scriptsDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
+        let text = visual.trimmingCharacters(in: .whitespacesAndNewlines)
+        try (text.isEmpty ? "" : text + "\n").write(to: visualScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
     }
 
     /// Save a hand-edited ElevenLabs expression script as-is (manual tags).
@@ -705,6 +762,64 @@ public final class ProjectStore {
         try FileManager.default.createDirectory(at: scriptsDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
         let text = expression.trimmingCharacters(in: .whitespacesAndNewlines)
         try (text.isEmpty ? "" : text + "\n").write(to: expressionScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+    }
+
+    /// Final-script step (v2.5.0): the user edited the expression script
+    /// inside ElevenLabs before generating audio and pastes the FINAL text
+    /// actually used. Saves it as the expression version, regenerates the
+    /// clean script by stripping [tags], refreshes the timed version and
+    /// duration estimate, and — only when spoken words actually changed —
+    /// marks the storyboard for re-binding on next alignment and returns
+    /// a synced project to waiting-for-audio (re-sync re-aligns; the audio
+    /// file itself is untouched). Tag-only changes keep words identical:
+    /// alignment and storyboard binding are unaffected.
+    @discardableResult
+    public func applyFinalScript(finalText: String, rootURL: URL) throws
+        -> (wordsChanged: Bool, needsResync: Bool, estimate: ScriptDurationEstimate) {
+        let resolved = resolveDirectories(from: rootURL)
+        var project = try load(from: resolved.codesURL)
+        let previous = readScripts(rootURL: resolved.rootURL)
+        let clean = FinalScript.cleanText(fromFinalExpression: finalText)
+        let changed = FinalScript.wordsChanged(previousClean: previous.clean, finalText: finalText)
+        try FileManager.default.createDirectory(
+            at: scriptsDirectory(rootURL: resolved.rootURL), withIntermediateDirectories: true)
+        let finalTrimmed = finalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        try (finalTrimmed.isEmpty ? "" : finalTrimmed + "\n")
+            .write(to: expressionScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+        try (clean.isEmpty ? "" : clean + "\n")
+            .write(to: cleanScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+        let beats = ScriptBeats.beats(fromCleanScript: clean)
+        try ScriptBeats.timedScript(
+            projectName: project.projectName, beats: beats,
+            targetDurationSeconds: project.composition.effectiveDuration.planningSeconds,
+            duration: project.composition.effectiveDuration)
+            .write(to: timedScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+        let wasSynced = project.composition.effectiveFlowState == .audioSynced
+            || project.composition.effectiveFlowState == .done
+        if changed {
+            // Sentence links may have moved: mark storyboard for re-binding
+            // (entries/visuals preserved) on the next alignment.
+            let visualURL = visualScriptURL(rootURL: resolved.rootURL)
+            if var storyboard = try? String(contentsOf: visualURL, encoding: .utf8),
+               !storyboard.isEmpty {
+                if !storyboard.contains("re-bind on next alignment") {
+                    // Rewrite the status line (FINAL or DRAFT) in place.
+                    storyboard = storyboard
+                        .components(separatedBy: .newlines)
+                        .map { line in
+                            line.hasPrefix("# Status:")
+                                ? "# Status: DRAFT — final script words changed; sentence links re-bind on next alignment."
+                                : line
+                        }
+                        .joined(separator: "\n")
+                }
+                try? storyboard.write(to: visualURL, atomically: true, encoding: .utf8)
+            }
+            project.composition.flowState = clean.isEmpty ? .scriptReady : .waitingForAudio
+            try save(project, to: resolved.codesURL)
+        }
+        return (changed, changed && wasSynced && !clean.isEmpty,
+                ScriptDurationEstimate.estimate(cleanScript: clean))
     }
 
     /// Saves an edited clean script, regenerates the timestamped version from
@@ -724,7 +839,7 @@ public final class ProjectStore {
     @discardableResult
     public func saveEditedScriptDetailed(
         cleanScript: String, rootURL: URL
-    ) throws -> (needsResync: Bool, expressionPreserved: Bool) {
+    ) throws -> (needsResync: Bool, expressionPreserved: Bool, storyboardPreserved: Bool) {
         let resolved = resolveDirectories(from: rootURL)
         var project = try load(from: resolved.codesURL)
         let previous = readScripts(rootURL: resolved.rootURL)
@@ -750,11 +865,24 @@ public final class ProjectStore {
                 .write(to: expressionScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
         }
 
+        // Storyboard: regenerate the DRAFT only while it is still the
+        // untouched auto-draft (TODO visuals, DRAFT status). Once the
+        // agent/user wrote real visuals (or it was bound FINAL), preserve
+        // it untouched and report that, like the expression script.
+        let storyboardPreserved = !previous.visual.isEmpty
+            && !(previous.visual.contains("Status: DRAFT")
+                 && previous.visual.contains("TODO — what the viewer sees"))
+        if !storyboardPreserved {
+            try Storyboard.draft(projectName: project.projectName, cleanScript: clean,
+                                 targetSceneSec: project.composition.effectiveTargetSceneSeconds)
+                .write(to: visualScriptURL(rootURL: resolved.rootURL), atomically: true, encoding: .utf8)
+        }
+
         let wasSynced = project.composition.effectiveFlowState == .audioSynced
             || project.composition.effectiveFlowState == .done
         project.composition.flowState = clean.isEmpty ? .scriptReady : .waitingForAudio
         try save(project, to: resolved.codesURL)
-        return (wasSynced && !clean.isEmpty, expressionPreserved)
+        return (wasSynced && !clean.isEmpty, expressionPreserved, storyboardPreserved)
     }
 
     /// Newest voiceover file waiting in `<root>/audio/`, if any.
@@ -796,16 +924,27 @@ public final class ProjectStore {
             throw ProjectStoreError.invalidManifest("Voiceover audio has zero duration: \(voiceoverURL.lastPathComponent)")
         }
 
-        // No scenes yet: one starter scene per script beat.
+        // No scenes yet: create approximately the audio-derived count
+        // (real duration / target scene length, v2.5.0), titled from
+        // sentence groups. Existing scenes are never deleted for a count.
         if project.scenes.isEmpty {
-            let beats = ScriptBeats.beats(fromCleanScript: readScripts(rootURL: resolved.rootURL).clean)
-            let count = max(1, beats.count)
-            project.scenes = (0..<count).map { i in
-                SceneClip(
-                    type: .blankTitle,
-                    title: beats.indices.contains(i) ? String(beats[i].prefix(48)) : "Scene \(i + 1)",
-                    transitionIn: i == 0 ? TransitionSpec(type: .none, durationFrames: 0) : TransitionSpec()
-                )
+            let sentences = ScriptSentences.split(readScripts(rootURL: resolved.rootURL).clean)
+            let suggested = SceneCountSuggestion.suggestedCount(
+                audioDurationSec: analysis.durationSeconds,
+                targetSceneSec: project.composition.effectiveTargetSceneSeconds)
+            if sentences.isEmpty {
+                project.scenes = (0..<suggested).map { i in
+                    SceneClip(type: .blankTitle, title: "Scene \(i + 1)",
+                              transitionIn: i == 0 ? TransitionSpec(type: .none, durationFrames: 0) : TransitionSpec())
+                }
+            } else {
+                let weights = sentences.map { Double(max(1, ScriptSentences.words(of: $0).count)) }
+                let groups = SceneCountSuggestion.sentenceGroups(weights: weights, count: suggested)
+                project.scenes = groups.enumerated().map { i, group in
+                    SceneClip(type: .blankTitle,
+                              title: String(sentences[group.start].prefix(48)),
+                              transitionIn: i == 0 ? TransitionSpec(type: .none, durationFrames: 0) : TransitionSpec())
+                }
             }
         }
 

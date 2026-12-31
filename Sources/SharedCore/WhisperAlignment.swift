@@ -46,14 +46,27 @@ public struct VoiceAlignment: Codable, Equatable, Sendable {
     public var durationSeconds: Double
     public var generatedAt: String
     public var sentences: [AlignedSentence]
+    /// Fraction of script words Whisper actually matched (0...1, v2.5.0).
+    /// Nil in alignment files written before v2.5.0. Low quality usually
+    /// means the clean script differs from what was spoken (e.g. words
+    /// edited inside ElevenLabs) — paste the final script and re-align.
+    public var matchQuality: Double?
     public init(audioFile: String, model: String, durationSeconds: Double,
-                sentences: [AlignedSentence], generatedAt: Date = Date()) {
+                sentences: [AlignedSentence], generatedAt: Date = Date(),
+                matchQuality: Double? = nil) {
         self.version = 1
         self.audioFile = audioFile
         self.model = model
         self.durationSeconds = durationSeconds
         self.generatedAt = ISO8601DateFormatter().string(from: generatedAt)
         self.sentences = sentences
+        self.matchQuality = matchQuality
+    }
+
+    /// Status warning when many script words went unmatched, else nil.
+    public var matchQualityWarning: String? {
+        guard let matchQuality, matchQuality < 0.75 else { return nil }
+        return "Alignment match is low (\(Int((matchQuality * 100).rounded()))% of script words matched) — the final spoken script may differ from the clean script. Paste the final ElevenLabs text (Script > Paste final ElevenLabs text) and re-sync."
     }
 }
 
@@ -73,12 +86,14 @@ public struct AlignmentSummary: Codable, Equatable, Sendable {
     public var audioFile: String
     public var durationSeconds: Double
     public var sentenceCount: Int
+    public var matchQuality: Double?
     public var sentences: [Sentence]
     public init(alignment: VoiceAlignment) {
         self.version = alignment.version
         self.audioFile = alignment.audioFile
         self.durationSeconds = alignment.durationSeconds
         self.sentenceCount = alignment.sentences.count
+        self.matchQuality = alignment.matchQuality
         self.sentences = alignment.sentences.enumerated().map { i, s in
             Sentence(index: i, text: s.text, start: s.start, end: s.end, wordCount: s.words.count)
         }
@@ -167,22 +182,42 @@ public enum ForcedAlignment {
         whisperWords: [WhisperWord],
         audioDurationSec: Double
     ) -> [AlignedSentence] {
+        alignWithQuality(scriptSentences: scriptSentences,
+                         whisperWords: whisperWords,
+                         audioDurationSec: audioDurationSec).sentences
+    }
+
+    /// As align(), plus match quality: fraction of script words mapped to
+    /// a heard word that is the same word (exact, prefix, or edit
+    /// distance <= 2 — a mishearing still counts, a different word does
+    /// not). Low quality = script probably differs from the audio.
+    public static func alignWithQuality(
+        scriptSentences: [String],
+        whisperWords: [WhisperWord],
+        audioDurationSec: Double
+    ) -> (sentences: [AlignedSentence], matchQuality: Double) {
         let sentenceWords = scriptSentences.map { ScriptSentences.words(of: $0) }
         let flat: [(sentence: Int, word: String, norm: String)] = sentenceWords.enumerated().flatMap { si, ws in
             ws.map { (sentence: si, word: $0, norm: ScriptSentences.normalized($0)) }
         }
-        guard !flat.isEmpty else { return [] }
+        guard !flat.isEmpty else { return ([], 0) }
         let heard = whisperWords.filter { !ScriptSentences.normalized($0.text).isEmpty }
         let duration = max(audioDurationSec, heard.last?.end ?? 0, 0.1)
 
         var times: [(start: Double, end: Double)?] = Array(repeating: nil, count: flat.count)
+        var matchedWords = 0
         if !heard.isEmpty {
-            let mapping = sequenceMap(script: flat.map(\.norm),
-                                      heard: heard.map { ScriptSentences.normalized($0.text) })
+            let heardNorms = heard.map { ScriptSentences.normalized($0.text) }
+            let mapping = sequenceMap(script: flat.map(\.norm), heard: heardNorms)
             for (scriptIdx, heardIdx) in mapping {
                 times[scriptIdx] = (heard[heardIdx].start, max(heard[heardIdx].end, heard[heardIdx].start + 0.05))
+                let a = flat[scriptIdx].norm, b = heardNorms[heardIdx]
+                if a == b || a.hasPrefix(b) || b.hasPrefix(a) || editDistance(a, b) <= 2 {
+                    matchedWords += 1
+                }
             }
         }
+        let matchQuality = flat.isEmpty ? 0 : Double(matchedWords) / Double(flat.count)
         // Interpolate unmatched words between matched neighbours.
         let matched = times.indices.filter { times[$0] != nil }
         if matched.isEmpty {
@@ -235,7 +270,7 @@ public enum ForcedAlignment {
             out.append(AlignedSentence(text: sentence, start: first.start,
                                        end: max(last.end, first.start + 0.05), words: words))
         }
-        return out
+        return (out, matchQuality)
     }
 
     static func rounded(_ v: Double) -> Double { (v * 1000).rounded() / 1000 }
@@ -481,16 +516,17 @@ public final class WhisperEngine: @unchecked Sendable {
         let words = try await transcribe(cli: cli, wav: wav, language: language)
         if isCancelled { throw WhisperError.cancelled }
         let analysis = try AudioAnalyzer().analyze(url: audioURL)
-        let aligned = ForcedAlignment.align(
+        let result = ForcedAlignment.alignWithQuality(
             scriptSentences: sentences, whisperWords: words,
             audioDurationSec: analysis.durationSeconds)
-        guard !aligned.isEmpty else {
+        guard !result.sentences.isEmpty else {
             throw WhisperError.transcriptionFailed("Whisper produced no alignment for this audio.")
         }
         return VoiceAlignment(audioFile: audioURL.lastPathComponent,
                               model: "whisper-small (ggml)",
                               durationSeconds: analysis.durationSeconds,
-                              sentences: aligned)
+                              sentences: result.sentences,
+                              matchQuality: result.matchQuality)
     }
 
     // MARK: Model download (progress + cancel, cached after first time)

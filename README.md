@@ -2,6 +2,53 @@
 
 A native macOS SwiftUI timeline editor, live Remotion player, voiceover Whisper word+sentence alignment tool, and MCP server (`remotion-editor-mcp`) for programmatic video creation with AI agents.
 
+## v2.5.0 — Audio is the truth: visual storyboard + scene count from audio
+
+The expression voiceover is never cut or shortened to hit a target —
+ask for 90s ±30 and ElevenLabs may return ~3 minutes; the video follows
+the audio. Three changes (Md Real, 2026-12-31):
+
+- **Visual script / storyboard** — a fourth file in `scripts/`:
+  `visual-script-storyboard.txt`, alongside timestamped / plain /
+  ElevenLabs expression. Before audio it is a DRAFT (approximate scenes,
+  one `## Scene N — Sentences a-b` entry each with On screen / Big text /
+  Animation / Asset / Transition / Voice) that the coding agent fills in
+  with the other three scripts. After Whisper alignment the app binds
+  every entry to real sentence start/end times in place (Status: FINAL),
+  preserving the agent's visual descriptions. Script editor gained a
+  Visual Storyboard tab; MCP `get_script`/`set_script` accept
+  `version=visual`. Generated `AGENTS.md` orders building scenes from the
+  FINAL storyboard, cuts only on sentence boundaries, sub-visual for any
+  scene over ~10s; existing projects gain the rules on next alignment.
+- **Scene count from audio** — suggested scenes ≈ audio duration /
+  target scene length (default ~6s, Inspector 4/6/8s, saved per project,
+  old projects default 6s). 180s audio suggests ~30 scenes, 90s ~15 —
+  approximate, grouping whole sentences, never forced. Projects with no
+  scenes get approximately the suggested count on sync/alignment;
+  existing agent-built scenes are never deleted to hit a count — a very
+  different count is surfaced in the status line / Inspector / MCP note
+  for the user/agent to adjust.
+- **Script-stage duration estimate** — saving a script (app or MCP
+  `set_script`) and the script editor show e.g. "Script ~400 words
+  ≈ 2m46s at normal pace; target 1m30s" (~145 wpm; expression pauses add
+  time). Information only: it never blocks, trims the script, or touches
+  the audio.
+
+- **Final script step** — edited the script inside ElevenLabs before
+  generating? Script editor > "Paste final ElevenLabs text" (custom
+  popup, paste field + Apply) takes the exact text actually used, strips
+  expression tags to regenerate the clean script, and refreshes the
+  duration estimate. Tag-only changes leave the words identical, so
+  alignment is unaffected; word changes mark the storyboard for
+  re-binding and ask for one re-sync. MCP: `set_script` version=final.
+  Alignment now records match quality; below 75% of script words matched
+  the status/MCP note warns the final spoken script may differ.
+
+MCP server 1.6.0 (`targetSceneSeconds` on create/update_brand_props;
+`get_project_state` reports script estimate, audio seconds and suggested
+scenes). Auto-sync default OFF, audio removal, 4K/export quality and the
+balanced sync cuts are unchanged.
+
 ## v2.4.0 — 4K presets for every ratio + export quality
 
 Every ratio now has a 4K preset: 9:16 2160x3840, 16:9 3840x2160,

@@ -48,7 +48,7 @@ final class MCPHandler {
                 "capabilities": .object(["tools": .object([:])]),
                 "serverInfo": .object([
                     "name": .string("remotion-editor-mcp"),
-                    "version": .string("1.5.0")
+                    "version": .string("1.6.0")
                 ])
             ])
             return RPCResponse(id: req.id, result: res, error: nil)
@@ -176,6 +176,8 @@ final class MCPHandler {
                     exportQuality = preset.exportQuality
                 }
                 let userScript = args["userScript"]?.stringValue ?? ""
+                let targetSceneSeconds = args["targetSceneSeconds"]?.doubleValue
+                    .map { min(max($0, 2), 20) } ?? SceneCountSuggestion.defaultTargetSceneSec
 
                 var langAllocs: [LanguageAllocation] = []
                 if let langCodes = args["languages"]?.arrayValue {
@@ -222,12 +224,13 @@ final class MCPHandler {
                     duration: durationSpec,
                     exportFormats: exportFormats,
                     brandEndCardEnabled: brandEndCardEnabled,
-                    exportQuality: exportQuality
+                    exportQuality: exportQuality,
+                    targetSceneSeconds: targetSceneSeconds
                 )
                 let codesURL = rootURL.appendingPathComponent("codes")
                 activeProjectPath = codesURL.path
                 _ = await ipc.send(IPCCommand(action: "open_project", payload: ["path": .string(rootURL.path)]))
-                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")) at \(proj.composition.effectiveExportQuality.displayName) (responsive layout, per-format safe zones in AGENTS.md). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "OFF — no brand/logo/CTA outro"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
+                return textResult("Created '\(proj.projectName)' at \(dest) (\(width)x\(height), duration \(durationSpec.displayLabel) @ \(fps)fps). Length rule: \(durationSpec.agentInstruction). Mode: \(proj.composition.effectiveTemplateMode.rawValue)\(proj.composition.templateName.map { " (\($0))" } ?? ""). State: \(proj.composition.effectiveFlowState.rawValue). Script source: \(scriptSource.rawValue)\(scriptTopic.isEmpty ? "" : ", topic: \(scriptTopic)"), SFX: \(sfxEnabled ? "on" : "off"). Export formats: \(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ", ")) at \(proj.composition.effectiveExportQuality.displayName) (responsive layout, per-format safe zones in AGENTS.md). Brand end card: \(proj.composition.effectiveBrandEndCardEnabled ? "on" : "OFF — no brand/logo/CTA outro"). Folders (both rules together): sample/ = style comes from the sample video, follow its style/motion/layout/pacing closely, never ship its branding; assets/ = assets come from here, use those exact logo/images/clips in the video (assets/logo.* replaces sample logo). Scripts: FOUR files in scripts/ (timestamped, plain, ElevenLabs expression, visual-script-storyboard.txt DRAFT) — write/fill the storyboard WITH the other scripts before audio (get_script/set_script version=visual). Audio is the truth: never cut/shorten it; scene count is approximate, derived from real audio (~\(Int(targetSceneSeconds.rounded()))s/scene). Next: review/edit scripts/, make audio, drop it in \(dest)/audio/ as voiceover.mp3, then check_audio / wait_for_audio. Do NOT render before audioSynced.")
 
             case "open_project":
                 guard let path = args["projectPath"]?.stringValue else {
@@ -250,7 +253,13 @@ final class MCPHandler {
                 let sceneLines = proj.scenes.enumerated().map {
                     "scene[\($0.offset)] id=\($0.element.id) type=\($0.element.type.rawValue) title=\"\($0.element.title)\" frames=\($0.element.durationFrames)"
                 }.joined(separator: "\n")
-                var stateText = "duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] exportQuality=\(proj.composition.effectiveExportQuality.rawValue) brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none") scenes=\(proj.scenes.count) totalFrames=\(proj.totalDurationFrames)\n" + sceneLines
+                let estimate = ScriptDurationEstimate.estimate(cleanScript: store.readScripts(rootURL: root).clean)
+                let voiceoverSec = proj.audioTracks.first(where: { $0.kind == .voiceover })
+                    .map { Double($0.durationFrames) / Double(max(1, proj.composition.fps)) } ?? 0
+                let suggestedScenes = voiceoverSec > 0
+                    ? SceneCountSuggestion.suggestedCount(audioDurationSec: voiceoverSec, targetSceneSec: proj.composition.effectiveTargetSceneSeconds)
+                    : 0
+                var stateText = "duration=\(proj.composition.effectiveDuration.displayLabel) templateMode=\(proj.composition.effectiveTemplateMode.rawValue) templateName=\(proj.composition.templateName ?? "none") topic=\(proj.composition.effectiveScriptTopic ?? "none") flowState=\(proj.composition.effectiveFlowState.rawValue) scriptSource=\(proj.composition.effectiveScriptSource.rawValue) sfxEnabled=\(proj.composition.effectiveSfxEnabled) exportFormats=[\(proj.composition.effectiveExportFormats.map { $0.rawValue }.joined(separator: ","))] exportQuality=\(proj.composition.effectiveExportQuality.rawValue) targetSceneSec=\(proj.composition.effectiveTargetSceneSeconds) scriptWords=\(estimate.wordCount) scriptEstimateSec=\(Int(estimate.estimatedSeconds.rounded())) audioSec=\(String(format: "%.1f", voiceoverSec)) suggestedScenes=\(suggestedScenes) brandEndCardEnabled=\(proj.composition.effectiveBrandEndCardEnabled) canRender=\(proj.composition.effectiveFlowState.canRender) audioFolder=\(store.audioDirectory(rootURL: root).path) assets=[\(ProjectAssets.listAssets(rootURL: root).map { $0.name }.joined(separator: ","))] sample=[\(ProjectAssets.listSample(rootURL: root).map { $0.name }.joined(separator: ","))] logoPath=\(proj.composition.logoPath ?? "none") scenes=\(proj.scenes.count) totalFrames=\(proj.totalDurationFrames)\n" + sceneLines
                 if args["full"]?.boolValue == true,
                    let data = try? JSONEncoder().encode(proj),
                    let jsonStr = String(data: data, encoding: .utf8) {
@@ -292,6 +301,7 @@ final class MCPHandler {
                 if let v = args["height"]?.doubleValue { proj.composition.height = Int(v) }
                 if let v = args["fps"]?.doubleValue { proj.composition.fps = Int(v) }
                 if let v = args["targetDurationSeconds"]?.doubleValue { proj.composition.targetDurationSeconds = max(5, Int(v)) }
+                if let v = args["targetSceneSeconds"]?.doubleValue { proj.composition.targetSceneSeconds = min(max(v, 2), 20) }
                 if args["durationMode"]?.stringValue != nil || args["durationToleranceSeconds"] != nil
                     || args["durationMinSeconds"] != nil || args["durationMaxSeconds"] != nil {
                     let cur = proj.composition.effectiveDuration
@@ -458,6 +468,24 @@ final class MCPHandler {
                     return textResult("Missing script text", isError: true)
                 }
                 let root = store.resolveDirectories(from: url).rootURL
+                // version=final: exact ElevenLabs text actually spoken;
+                // tags stripped -> clean script regenerated (v2.5.0).
+                if (args["version"]?.stringValue ?? "plain").lowercased() == "final" {
+                    let result = try store.applyFinalScript(finalText: script, rootURL: root)
+                    await notifyGUIReload()
+                    let estimate = result.estimate.label(targetSeconds: nil)
+                    return textResult(!result.wordsChanged
+                        ? "Final script applied — only expression tags changed, words identical, alignment unaffected. \(estimate)"
+                        : result.needsResync
+                            ? "Final script applied — spoken words changed, clean script regenerated, storyboard marked for re-binding. Re-sync (check_audio) to re-align. \(estimate)"
+                            : "Final script applied — spoken words changed, clean script regenerated; storyboard binds after audio sync. \(estimate)")
+                }
+                // version=visual saves the storyboard as-is (agent visuals).
+                if ["visual", "storyboard"].contains((args["version"]?.stringValue ?? "plain").lowercased()) {
+                    try store.saveVisualScript(script, rootURL: root)
+                    await notifyGUIReload()
+                    return textResult("Visual storyboard saved to scripts/visual-script-storyboard.txt (preserved on plain-script edits once it has real visuals; bound to sentence times after alignment).")
+                }
                 // version=expression saves hand-tuned ElevenLabs [tags] as-is.
                 if (args["version"]?.stringValue ?? "plain").lowercased() == "expression" {
                     try store.saveExpressionScript(script, rootURL: root)
@@ -466,12 +494,14 @@ final class MCPHandler {
                 }
                 let result = try store.saveEditedScriptDetailed(cleanScript: script, rootURL: root)
                 await notifyGUIReload()
-                let preserved = result.expressionPreserved
-                    ? " NOTE: hand-edited ElevenLabs expression version was preserved, not regenerated."
-                    : " Timestamped + ElevenLabs expression versions regenerated."
+                let preserved = (result.expressionPreserved || result.storyboardPreserved)
+                    ? " NOTE: hand-edited expression/storyboard versions were preserved, not regenerated."
+                    : " Timestamped, ElevenLabs expression + storyboard draft regenerated."
+                let estimateNote = " " + ScriptDurationEstimate.estimate(cleanScript: script)
+                    .label(targetSeconds: (try? store.load(from: url))?.composition.effectiveDuration.planningSeconds)
                 return textResult(result.needsResync
-                    ? "Script saved.\(preserved) WARNING: script changed after audio sync — state is waitingForAudio, re-sync with check_audio/wait_for_audio before rendering."
-                    : "Script saved to scripts/.\(preserved) State: waitingForAudio. Drop voiceover audio in \(store.audioDirectory(rootURL: root).path).")
+                    ? "Script saved.\(preserved) WARNING: script changed after audio sync — state is waitingForAudio, re-sync with check_audio/wait_for_audio before rendering.\(estimateNote)"
+                    : "Script saved to scripts/.\(preserved) State: waitingForAudio. Drop voiceover audio in \(store.audioDirectory(rootURL: root).path).\(estimateNote)")
 
             case "get_script":
                 guard let url = await resolveProjectURL(args) else {
@@ -483,8 +513,9 @@ final class MCPHandler {
                 case "plain", "clean": return textResult(scripts.clean)
                 case "timestamped", "timed": return textResult(scripts.timed)
                 case "expression", "elevenlabs": return textResult(scripts.expression)
+                case "visual", "storyboard": return textResult(scripts.visual)
                 default:
-                    return textResult("=== PLAIN ===\n\(scripts.clean)\n=== TIMESTAMPED ===\n\(scripts.timed)\n=== EXPRESSION (ElevenLabs, [tags], no timestamps) ===\n\(scripts.expression)")
+                    return textResult("=== PLAIN ===\n\(scripts.clean)\n=== TIMESTAMPED ===\n\(scripts.timed)\n=== EXPRESSION (ElevenLabs, [tags], no timestamps) ===\n\(scripts.expression)\n=== VISUAL STORYBOARD ===\n\(scripts.visual)")
                 }
 
             case "check_audio":
@@ -566,7 +597,7 @@ final class MCPHandler {
                     }
                     return textResult(text)
                 default:
-                    return textResult("sentences=\(alignment.sentences.count) duration=\(String(format: "%.2f", alignment.durationSeconds))s (word times: level=words, sentenceIndex=N)\n" + alignment.summary.compactText)
+                    return textResult("sentences=\(alignment.sentences.count) matchQuality=\(alignment.matchQuality.map { String(format: "%.2f", $0) } ?? "unknown") duration=\(String(format: "%.2f", alignment.durationSeconds))s (word times: level=words, sentenceIndex=N)\n" + alignment.summary.compactText)
                 }
 
             case "list_assets", "list_sample":
@@ -774,7 +805,12 @@ final class MCPHandler {
             let alignment = try await WhisperEngine().align(
                 audioURL: voiceover, cleanScript: script) { _ in }
             let project = try store.applyAlignment(alignment, rootURL: root)
-            return "Whisper aligned \(alignment.sentences.count) sentences (word + sentence times in alignment.json); \(project.scenes.count) scenes bound to sentence boundaries."
+            let plan = SceneCountSuggestion.note(
+                audioDurationSec: alignment.durationSeconds,
+                targetSceneSec: project.composition.effectiveTargetSceneSeconds,
+                existingScenes: project.scenes.count)
+            let qualityNote = alignment.matchQualityWarning.map { " WARNING: " + $0 } ?? ""
+            return "Whisper aligned \(alignment.sentences.count) sentences (word + sentence times in alignment.json); \(project.scenes.count) scenes bound to sentence boundaries. Storyboard bound to sentence times (get_script version=visual). \(plan) Audio is the truth — never cut/shorten it; build scenes from the FINAL storyboard, sub-visual for any scene over ~10s.\(qualityNote)"
         } catch {
             let message = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
@@ -809,7 +845,8 @@ final class MCPHandler {
                 "width": .object(["type": .string("number")]),
                 "height": .object(["type": .string("number")]),
                 "fps": .object(["type": .string("number")]),
-                "targetDurationSeconds": .object(["type": .string("number"), "description": .string("Planning target seconds (flexible, not exact)")]),
+                "targetDurationSeconds": .object(["type": .string("number"), "description": .string("Planning target seconds (flexible, not exact; audio decides final length)")]),
+                "targetSceneSeconds": .object(["type": .string("number"), "description": .string("Target seconds per scene for audio-derived scene count (default 6, approximate)")]),
                 "durationMode": .object(["type": .string("string"), "description": .string("flexible (default) | range | noFixed; never cut content for seconds")]),
                 "durationToleranceSeconds": .object(["type": .string("number"), "description": .string("Plus/minus seconds for flexible mode, e.g. 30 or 40")]),
                 "durationMinSeconds": .object(["type": .string("number")]),
@@ -851,6 +888,7 @@ final class MCPHandler {
                 "durationMaxSeconds": .object(["type": .string("number")]),
                 "exportFormats": .object(["type": .string("array"), "description": .string("Any of 16:9, 9:16, 1:1, 4:5")]),
                 "exportQuality": .object(["type": .string("string"), "description": .string("720p | 1080p | 4k")]),
+                "targetSceneSeconds": .object(["type": .string("number"), "description": .string("Target seconds per scene (default 6)")]),
                 "brandEndCardEnabled": .object(["type": .string("boolean"), "description": .string("Brand end card on/off")])
             ]),
             tool("add_scene", "Append a new scene clip to the timeline.", [
@@ -886,14 +924,14 @@ final class MCPHandler {
             tool("sync_scenes_to_audio", "Automatically align scene durations to detected voiceover pauses.", [
                 "projectPath": .object(["type": .string("string")])
             ]),
-            tool("set_script", "Save plain script; timestamped + expression versions regenerate (hand-edited expression preserved). version=expression saves [tags] as-is. Edit after sync -> waitingForAudio.", [
+            tool("set_script", "Save plain script; timestamped + expression + storyboard-draft versions regenerate (hand-edited expression/storyboard preserved). version=expression saves [tags] as-is; version=visual saves the storyboard as-is; version=final = exact ElevenLabs text actually spoken (tags stripped, clean regenerated; tag-only edits do not affect alignment). Returns spoken-duration estimate (info only). Edit after sync -> waitingForAudio.", [
                 "projectPath": .object(["type": .string("string")]),
                 "script": .object(["type": .string("string")]),
-                "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("expression")])])
+                "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("expression"), .string("visual"), .string("final")])])
             ], ["script"]),
-            tool("get_script", "Read scripts from scripts/: version=plain|timestamped|expression|all (default all). Expression = plain text + ElevenLabs [tags], no timestamps.", [
+            tool("get_script", "Read scripts from scripts/: version=plain|timestamped|expression|visual|all (default all). Expression = plain text + ElevenLabs [tags], no timestamps. Visual = storyboard (draft before audio, FINAL bound to sentence times after alignment).", [
                 "projectPath": .object(["type": .string("string")]),
-                "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("timestamped"), .string("expression"), .string("all")])])
+                "version": .object(["type": .string("string"), "enum": .array([.string("plain"), .string("timestamped"), .string("expression"), .string("visual"), .string("all")])])
             ]),
             tool("check_audio", "Check audio/ folder for dropped voiceover; if present, sync, Whisper-align word+sentence (alignment.json), retime scenes to sentence boundaries, place SFX, state=audioSynced.", [
                 "projectPath": .object(["type": .string("string")])

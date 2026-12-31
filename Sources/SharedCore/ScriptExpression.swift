@@ -86,3 +86,37 @@ public enum ScriptExpression {
         return e == normalized(clean)
     }
 }
+
+/// Final-script step (v2.5.0): Md Real edits the expression script inside
+/// ElevenLabs before generating audio (tags added/removed/changed,
+/// sometimes words too). Pasting that FINAL text back lets the app
+/// regenerate the clean script from what was actually spoken, so Whisper
+/// forced alignment and storyboard sentence binding match the audio.
+/// Tag-only changes leave the words identical — alignment is unaffected.
+public enum FinalScript {
+    /// Clean spoken text from final ElevenLabs text: every [tag] removed,
+    /// whitespace normalised, paragraph breaks preserved.
+    public static func cleanText(fromFinalExpression finalText: String) -> String {
+        let stripped = ScriptExpression.stripTags(finalText)
+        let paragraphs = stripped
+            .components(separatedBy: "\n\n")
+            .map { paragraph in
+                paragraph
+                    .components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                    .joined(separator: " ")
+                    .split(whereSeparator: { $0.isWhitespace })
+                    .joined(separator: " ")
+            }
+            .filter { !$0.isEmpty }
+        return paragraphs.joined(separator: "\n\n")
+    }
+
+    /// True when the final text's spoken words differ from the current
+    /// clean script (tag-only edits return false).
+    public static func wordsChanged(previousClean: String, finalText: String) -> Bool {
+        ScriptExpression.normalized(previousClean)
+            != ScriptExpression.normalized(cleanText(fromFinalExpression: finalText))
+    }
+}

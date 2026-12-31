@@ -1,17 +1,20 @@
 import SwiftUI
+import AppKit
 import SharedCore
 
-/// Editable script, three versions: plain (source of truth, editable),
-/// timestamped (regenerates on save), and ElevenLabs expression ([tags],
-/// no timestamps). Flat solid colours, SF Symbols only.
+/// Editable script, four versions: plain (source of truth, editable),
+/// timestamped (regenerates on save), ElevenLabs expression ([tags], no
+/// timestamps), and the visual storyboard (draft before audio, bound to
+/// real sentence times after alignment). Flat solid colours, SF Symbols.
 public struct ScriptEditorView: View {
     enum Version: String, CaseIterable {
-        case plain, timestamped, expression
+        case plain, timestamped, expression, visual
     }
     @ObservedObject var viewModel: EditorViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var version: Version = .plain
     @State private var showResyncWarning = false
+    @State private var showFinalScriptPopup = false
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -26,6 +29,11 @@ public struct ScriptEditorView: View {
                     Label("Copy for ElevenLabs", systemImage: "waveform")
                 }
                 .buttonStyle(.borderedProminent)
+                Button {
+                    showFinalScriptPopup = true
+                } label: {
+                    Label("Paste final ElevenLabs text", systemImage: "text.badge.checkmark")
+                }
                 Button("Close") { dismiss() }
             }
 
@@ -39,10 +47,29 @@ public struct ScriptEditorView: View {
                 Text("Plain (editable)").tag(Version.plain)
                 Text("With Timestamps").tag(Version.timestamped)
                 Text("Expression (ElevenLabs)").tag(Version.expression)
+                Text("Visual Storyboard").tag(Version.visual)
             }
             .pickerStyle(.segmented)
 
-            if version == .timestamped {
+            Label(viewModel.scriptDurationEstimateLabel, systemImage: "clock")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if version == .visual {
+                ScrollView {
+                    Text(viewModel.visualScript.isEmpty ? "No storyboard yet. Save the plain script to generate the draft." : viewModel.visualScript)
+                        .font(.body.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                }
+                .frame(minHeight: 320)
+                HStack {
+                    Text("Draft before audio; bound to real sentence times after sync. Scene count is approximate, from the audio — never forced.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Copy Storyboard") { viewModel.copyVisualScript() }
+                }
+            } else if version == .timestamped {
                 ScrollView {
                     Text(viewModel.timedScript.isEmpty ? "No timestamped script yet. Save the plain script to generate it." : viewModel.timedScript)
                         .font(.body.monospaced())
@@ -84,7 +111,7 @@ public struct ScriptEditorView: View {
                 .font(.body)
                 .frame(minHeight: 320)
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35)))
-                Text("One paragraph per scene beat. Saving regenerates the timestamped and ElevenLabs expression versions from your words (a hand-edited expression version is kept).")
+                Text("One paragraph per scene beat. Saving regenerates the timestamped, ElevenLabs expression and storyboard-draft versions from your words (hand-edited expression/storyboard versions are kept).")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -117,6 +144,9 @@ public struct ScriptEditorView: View {
         }
         .padding(20)
         .frame(width: 680, height: 560)
+        .sheet(isPresented: $showFinalScriptPopup) {
+            FinalScriptPopup(viewModel: viewModel)
+        }
         .alert("Script changed after audio sync", isPresented: $showResyncWarning) {
             Button("Save and Require Re-sync", role: .destructive) { viewModel.saveScript() }
             Button("Cancel", role: .cancel) {}
@@ -217,5 +247,50 @@ public struct WaitingForAudioBanner: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color.orange.opacity(0.12))
+    }
+}
+
+
+/// Custom popup for the final-script step (v2.5.0): paste the exact
+/// ElevenLabs text actually used for the audio. Own design per standing
+/// UI rules — never a browser/system default dialog, no emoji.
+public struct FinalScriptPopup: View {
+    @ObservedObject var viewModel: EditorViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var finalText: String = ""
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Final ElevenLabs text", systemImage: "text.badge.checkmark")
+                .font(.title3.bold())
+            Text("Edited the script inside ElevenLabs before generating? Paste the exact final text you used. Expression tags like [excited] and [pause] are stripped to regenerate the clean script, so alignment and the storyboard match what was actually spoken.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Text("If you only changed tags, the words stay identical and alignment is unaffected. If you changed words, the storyboard is marked for re-binding and you re-sync once.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            TextEditor(text: $finalText)
+                .font(.body)
+                .frame(minHeight: 220)
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.35)))
+            HStack {
+                Button("Paste from Clipboard") {
+                    if let pasted = NSPasteboard.general.string(forType: .string) {
+                        finalText = pasted
+                    }
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Apply Final Script") {
+                    viewModel.applyFinalScript(finalText)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .disabled(finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 620, height: 480)
     }
 }

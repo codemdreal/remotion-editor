@@ -843,4 +843,183 @@ extension SharedCoreTests {
         XCTAssertTrue(ProjectStore.projectGitignore.contains("codes/package-lock.json"))
         XCTAssertTrue(ProjectStore.projectGitignore.contains("outputs/"))
     }
+
+    // MARK: Audio-first planning (v2.5.0): storyboard, scene count, estimate
+
+    func testScriptDurationEstimate() {
+        // 400 words at 145 wpm = ~165.5s; label carries target, info only.
+        let script = Array(repeating: "word", count: 400).joined(separator: " ") + "."
+        let estimate = ScriptDurationEstimate.estimate(cleanScript: script)
+        XCTAssertEqual(estimate.wordCount, 400)
+        XCTAssertEqual(estimate.estimatedSeconds, 400.0 / 145.0 * 60, accuracy: 0.01)
+        XCTAssertTrue(estimate.label(targetSeconds: 90).contains("~400 words"))
+        XCTAssertTrue(estimate.label(targetSeconds: 90).contains("target 1m30s"))
+        // Expression tags / headings are not spoken words.
+        let tagged = ScriptDurationEstimate.estimate(
+            cleanScript: "# Title\n[excited] Hello brave world. [pause] Again now.")
+        XCTAssertEqual(tagged.wordCount, 5)
+        XCTAssertEqual(ScriptDurationEstimate.formatSeconds(165), "2m45s")
+        XCTAssertEqual(ScriptDurationEstimate.formatSeconds(90), "1m30s")
+        XCTAssertEqual(ScriptDurationEstimate.formatSeconds(45), "45s")
+    }
+
+    func testSceneCountSuggestionFromAudio() {
+        // Asked 90s, audio came out ~3 minutes: ~30 scenes at 6s each.
+        XCTAssertEqual(SceneCountSuggestion.suggestedCount(audioDurationSec: 180, targetSceneSec: 6), 30)
+        XCTAssertEqual(SceneCountSuggestion.suggestedCount(audioDurationSec: 90, targetSceneSec: 6), 15)
+        XCTAssertEqual(SceneCountSuggestion.suggestedCount(audioDurationSec: 180, targetSceneSec: 4), 45)
+        XCTAssertEqual(SceneCountSuggestion.suggestedCount(audioDurationSec: 180, targetSceneSec: 8), 23)
+        XCTAssertEqual(SceneCountSuggestion.suggestedCount(audioDurationSec: 0), 1)
+        XCTAssertTrue(SceneCountSuggestion.isVeryDifferent(existing: 15, suggested: 30))
+        XCTAssertFalse(SceneCountSuggestion.isVeryDifferent(existing: 28, suggested: 30))
+        let note = SceneCountSuggestion.note(audioDurationSec: 180, targetSceneSec: 6, existingScenes: 15)
+        XCTAssertTrue(note.contains("~30 scenes"))
+        XCTAssertTrue(note.contains("kept, not deleted"))
+    }
+
+    func testSentenceGroupsApproximateBalanced() {
+        // 30 equal sentences into ~30 groups = one each; into 15 = pairs.
+        let weights = Array(repeating: 6.0, count: 30)
+        XCTAssertEqual(SceneCountSuggestion.sentenceGroups(weights: weights, count: 30).count, 30)
+        let pairs = SceneCountSuggestion.sentenceGroups(weights: weights, count: 15)
+        XCTAssertEqual(pairs.count, 15)
+        XCTAssertEqual(pairs.first?.start, 0)
+        XCTAssertEqual(pairs.last?.end, 29)
+        XCTAssertTrue(SceneCountSuggestion.sentenceGroups(weights: [], count: 5).isEmpty)
+    }
+
+    func testStoryboardDraftAndAlignmentBindingPreservesVisuals() {
+        let script = "First point lands here. Second point follows now. Third point closes it."
+        let draft = Storyboard.draft(projectName: "Demo", cleanScript: script)
+        XCTAssertTrue(draft.contains("Status: DRAFT"))
+        XCTAssertTrue(draft.contains("## Scene 1 — Sentences"))
+        XCTAssertTrue(draft.contains("- On screen: TODO"))
+        XCTAssertTrue(draft.contains("Audio is the truth"))
+        // Agent fills in a real visual; binding must preserve it verbatim.
+        let filled = draft.replacingOccurrences(
+            of: "- On screen: TODO — what the viewer sees",
+            with: "- On screen: Big lime counter ticking up over a clean white card")
+        let alignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 18,
+            sentences: [
+                AlignedSentence(text: "First point lands here.", start: 0, end: 6, words: []),
+                AlignedSentence(text: "Second point follows now.", start: 6, end: 12, words: []),
+                AlignedSentence(text: "Third point closes it.", start: 12, end: 18, words: []),
+            ])
+        let bound = Storyboard.boundToAlignment(
+            storyboard: filled, alignment: alignment, projectName: "Demo")
+        XCTAssertTrue(bound.contains("Status: FINAL"))
+        XCTAssertTrue(bound.contains("Big lime counter ticking up over a clean white card"))
+        XCTAssertTrue(bound.contains("- Time: 0.00s-"))
+        XCTAssertFalse(bound.contains("Status: DRAFT"))
+        // No usable storyboard: bound entries are generated from alignment.
+        let generated = Storyboard.boundToAlignment(
+            storyboard: "", alignment: alignment, projectName: "Demo")
+        XCTAssertTrue(generated.contains("Status: FINAL"))
+        XCTAssertTrue(generated.contains("## Scene 1"))
+        // Long scene warns about a sub-visual.
+        let longAlignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 30,
+            sentences: [AlignedSentence(text: "One very long sentence.", start: 0, end: 30, words: [])])
+        let longBound = Storyboard.boundToAlignment(
+            storyboard: "", alignment: longAlignment, projectName: "Demo")
+        XCTAssertTrue(longBound.contains("add a sub-visual"))
+    }
+
+    func testTargetSceneSecondsLegacyDefaultAndRoundTrip() throws {
+        let legacy = try JSONDecoder().decode(
+            CompositionSettings.self, from: Data("{\"id\":\"MainVideo\"}".utf8))
+        XCTAssertEqual(legacy.effectiveTargetSceneSeconds, 6, accuracy: 0.001)
+        var comp = CompositionSettings()
+        comp.targetSceneSeconds = 8
+        let back = try JSONDecoder().decode(
+            CompositionSettings.self, from: JSONEncoder().encode(comp))
+        XCTAssertEqual(back.effectiveTargetSceneSeconds, 8, accuracy: 0.001)
+    }
+
+    func testStoryboardFileCreatedAndBoundOnAlignment() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("storyboard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tpl = root.appendingPathComponent("tpl")
+        try FileManager.default.createDirectory(
+            at: tpl.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try "{}".write(to: tpl.appendingPathComponent("package.json"),
+                       atomically: true, encoding: .utf8)
+        let projRoot = root.appendingPathComponent("proj")
+        let store = ProjectStore()
+        let script = "Alpha opens the story. Beta builds the middle. Gamma closes with proof."
+        _ = try store.createStructuredProject(
+            templateURL: tpl, blankTemplateURL: tpl, rootURL: projRoot,
+            projectName: "StoryboardDemo", width: 720, height: 1280, fps: 60,
+            brandName: "B", websiteUrl: "x.com", ctaText: "Go", ratioLabel: "9:16",
+            userScript: script, templateMode: .fromSample)
+        let visualURL = projRoot.appendingPathComponent("scripts/visual-script-storyboard.txt")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: visualURL.path))
+        let draft = try String(contentsOf: visualURL, encoding: .utf8)
+        XCTAssertTrue(draft.contains("Status: DRAFT"))
+        let agents = try String(contentsOf: projRoot.appendingPathComponent("AGENTS.md"), encoding: .utf8)
+        XCTAssertTrue(agents.contains("visual-script-storyboard.txt"))
+        XCTAssertTrue(agents.contains("NEVER cut or shorten"))
+        // Agent writes a visual, then alignment binds times, keeping text.
+        try store.saveVisualScript(
+            draft.replacingOccurrences(of: "- Big text: TODO — the large on-screen words (or none)",
+                                       with: "- Big text: ALPHA"),
+            rootURL: projRoot)
+        let alignment = VoiceAlignment(
+            audioFile: "voiceover.mp3", model: "test", durationSeconds: 180,
+            sentences: [
+                AlignedSentence(text: "Alpha opens the story.", start: 0, end: 60, words: []),
+                AlignedSentence(text: "Beta builds the middle.", start: 60, end: 120, words: []),
+                AlignedSentence(text: "Gamma closes with proof.", start: 120, end: 180, words: []),
+            ])
+        let project = try store.applyAlignment(alignment, rootURL: projRoot)
+        // No scenes existed: ~30 suggested from 180s audio, capped by the
+        // 3 whole sentences available for grouping.
+        XCTAssertEqual(project.scenes.count, 3)
+        let bound = try String(contentsOf: visualURL, encoding: .utf8)
+        XCTAssertTrue(bound.contains("Status: FINAL"))
+        XCTAssertTrue(bound.contains("- Big text: ALPHA"))
+        XCTAssertTrue(bound.contains("Suggested scenes: ~30"))
+        XCTAssertEqual(store.readScripts(rootURL: projRoot).visual, bound)
+    }
+
+    func testFinalScriptStripsTagsAndDetectsWordChanges() {
+        let final = "[excited] Hello brave world. [pause] This stays simple.\n\n[warm] Final line here."
+        XCTAssertEqual(FinalScript.cleanText(fromFinalExpression: final),
+                       "Hello brave world. This stays simple.\n\nFinal line here.")
+        // Tag-only edit: words identical, alignment unaffected.
+        XCTAssertFalse(FinalScript.wordsChanged(
+            previousClean: "Hello brave world. This stays simple.\n\nFinal line here.",
+            finalText: "[serious] Hello brave world. This stays simple. [laughs]\n\nFinal line here."))
+        // Word edit inside ElevenLabs: detected.
+        XCTAssertTrue(FinalScript.wordsChanged(
+            previousClean: "Hello brave world.",
+            finalText: "[excited] Hello brave new world."))
+    }
+
+    func testAlignmentMatchQualityHighAndLow() {
+        let script = ["Hello brave world today.", "We build simple systems."]
+        let heardGood = ["Hello", "brave", "world", "today", "We", "build", "simple", "systems"]
+            .enumerated().map { WhisperWord(text: $0.element, start: Double($0.offset), end: Double($0.offset) + 0.8) }
+        let good = ForcedAlignment.alignWithQuality(
+            scriptSentences: script, whisperWords: heardGood, audioDurationSec: 8)
+        XCTAssertEqual(good.matchQuality, 1, accuracy: 0.001)
+        // Audio says something else entirely (script edited in ElevenLabs).
+        let heardBad = ["Completely", "different", "spoken", "words", "here", "now", "yes", "okay"]
+            .enumerated().map { WhisperWord(text: $0.element, start: Double($0.offset), end: Double($0.offset) + 0.8) }
+        let bad = ForcedAlignment.alignWithQuality(
+            scriptSentences: script, whisperWords: heardBad, audioDurationSec: 8)
+        XCTAssertLessThan(bad.matchQuality, 0.75)
+        let alignment = VoiceAlignment(audioFile: "v.mp3", model: "t", durationSeconds: 8,
+                                       sentences: bad.sentences, matchQuality: bad.matchQuality)
+        XCTAssertNotNil(alignment.matchQualityWarning)
+        XCTAssertTrue(alignment.matchQualityWarning?.contains("final ElevenLabs text") == true)
+        // Legacy alignment.json without matchQuality still decodes.
+        let legacy = "{\"version\":1,\"audioFile\":\"v.mp3\",\"model\":\"t\",\"durationSeconds\":8,\"generatedAt\":\"2026-12-31T00:00:00Z\",\"sentences\":[]}"
+        let decoded = try? JSONDecoder().decode(VoiceAlignment.self, from: Data(legacy.utf8))
+        XCTAssertNotNil(decoded)
+        XCTAssertNil(decoded?.matchQuality)
+        XCTAssertNil(decoded?.matchQualityWarning)
+    }
 }
